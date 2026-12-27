@@ -1,0 +1,10 @@
+[package]
+name = "freeloid-g2p"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND GPL-3.0-only"
+description = "Shared English G2P model and language auto-detection for Freeloid engines"
+
+[dependencies]
+anyhow = "1"
+tract-onnx = { version = "0.23.11", default-features = false }

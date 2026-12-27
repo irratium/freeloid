@@ -1,0 +1,5 @@
+Upstream repository: https://github.com/zeniadiemond-coder/BudweiserLinuxPort
+
+The upstream repository (OpenV6) does not provide a standalone LICENSE file.
+This crate's VOCALOID6 synthesis runtime is a Rust port/derivative of that
+upstream C++ implementation. See NOTICE.md and README.md in this crate.

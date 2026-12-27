@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+remote_name="${1:-}"
+PUBLIC_URL="https://git.freeloid.com/irratium/freeloid.git"
+PRIVATE_URL="https://git.freeloid.com/irratium/freeloid-dev.git"
+
+die() {
+  printf 'pre-push: %s\n' "$*" >&2
+  exit 1
+}
+
+normalize_url() {
+  local url="$1"
+  url="${url%/}"
+  url="${url%.git}"
+  printf '%s' "$url"
+}
+
+is_zero() {
+  [[ "$1" =~ ^0+$ ]]
+}
+
+git_remote_url="$(git remote get-url --push -- "$remote_name" 2>/dev/null || true)"
+[[ -n "$git_remote_url" ]] || git_remote_url="$remote_name"
+normalized_url="$(normalize_url "$git_remote_url")"
+
+remote_kind=""
+if [[ "$normalized_url" == "$(normalize_url "$PUBLIC_URL")" || "$remote_name" == "origin" ]]; then
+  remote_kind="public"
+elif [[ "$normalized_url" == "$(normalize_url "$PRIVATE_URL")" || "$remote_name" == "private" ]]; then
+  remote_kind="private"
+fi
+
+[[ -n "$remote_kind" ]] || die "unknown remote '$remote_name' ($git_remote_url); only origin and private are allowed"
+
+has_private_branch=0
+if git rev-parse --verify --quiet refs/heads/private >/dev/null; then
+  has_private_branch=1
+fi
+
+check_no_private_history() {
+  local tip="$1"
+  local exclude="$2"
+  local context="$3"
+  local commit
+
+  while IFS= read -r commit; do
+    [[ -n "$commit" ]] || continue
+    if (( has_private_branch )) && git merge-base --is-ancestor "$commit" refs/heads/private 2>/dev/null; then
+      die "$context: commit $commit is part of the private branch — publishing private history is forbidden"
+    fi
+  done < <(git rev-list "$tip" --not "$exclude")
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [[ -n "${local_ref:-}" ]] || continue
+
+  if [[ "$remote_kind" == "public" ]]; then
+    if [[ "$remote_ref" == "refs/heads/main" ]]; then
+      if is_zero "$local_sha"; then
+        die "deleting the public main branch is forbidden"
+      fi
+
+      if is_zero "$remote_sha"; then
+        existing_refs="$(GIT_TERMINAL_PROMPT=0 git ls-remote --heads --tags "$remote_name")" \
+          || die "could not check whether the public repository is empty; try again later"
+        if [[ -n "$existing_refs" ]]; then
+          die "main branch is missing in a non-empty public repository; creating main is forbidden"
+        fi
+        parent_count="$(git rev-list --parents -n 1 "$local_sha" | wc -w)"
+        if (( parent_count != 1 )); then
+          die "the first public main commit must be a root snapshot without history"
+        fi
+      else
+        git merge-base --is-ancestor "$remote_sha" "$local_sha" \
+          || die "public main: force updates and history rewrites are forbidden"
+        check_no_private_history "$local_sha" "$remote_sha" "public main"
+      fi
+    elif [[ "$remote_ref" == refs/tags/* ]]; then
+      if is_zero "$local_sha"; then
+        die "deleting public tags is forbidden"
+      fi
+      tag_commit="$(git rev-parse --verify "${local_sha}^{commit}" 2>/dev/null)" \
+        || die "public tag $remote_ref must point to a commit"
+      git merge-base --is-ancestor "$tag_commit" refs/heads/main \
+        || die "public tag $remote_ref must point to a commit from main"
+      git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null \
+        || die "refs/remotes/origin/main is missing; run git fetch origin"
+      check_no_private_history "$tag_commit" refs/remotes/origin/main "public tag $remote_ref"
+    else
+      die "only main and tags may be pushed to the public repository (got: $remote_ref)"
+    fi
+  else
+    if [[ "$remote_ref" == "refs/heads/private" ]]; then
+      if is_zero "$local_sha"; then
+        die "deleting the private branch is forbidden"
+      fi
+    elif [[ "$remote_ref" == refs/tags/* ]]; then
+      if is_zero "$local_sha"; then
+        die "deleting private tags is forbidden"
+      fi
+    else
+      die "only the private branch and tags may be pushed to the private repository (got: $remote_ref)"
+    fi
+  fi
+done

@@ -1,0 +1,6 @@
+/target/
+/build/
+/backups/
+.directory
+/tools/
+AGENTS.md
