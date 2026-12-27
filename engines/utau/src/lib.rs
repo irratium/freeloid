@@ -1861,6 +1861,14 @@ fn load_voicebank(root: PathBuf) -> Result<Voicebank, InstallError> {
                 .into(),
         );
     }
+    if info
+        .default_phonemizer
+        .as_deref()
+        .is_none_or(|id| id.trim().is_empty())
+        && let Some(phonemizer) = infer_default_phonemizer(&samples)
+    {
+        info.default_phonemizer = Some(phonemizer.to_owned());
+    }
     let mut aliases = HashMap::new();
     for (i, s) in samples.iter().enumerate() {
         aliases.entry(s.alias.clone()).or_insert(i);
@@ -1996,6 +2004,26 @@ fn apply_yaml_metadata(info: &mut VoicebankInfo, yaml: &serde_yaml::Value) {
         .and_then(serde_yaml::Value::as_u64)
         .unwrap_or(0)
         .min(u32::MAX as u64) as u32;
+}
+
+fn infer_default_phonemizer(samples: &[OtoSample]) -> Option<&'static str> {
+    let mut has_vcv_onset = false;
+    let mut has_vcv_transition = false;
+    for sample in samples {
+        let alias = sample.alias.trim();
+        if let Some(rest) = alias.strip_prefix("- ") {
+            if !rest.trim().is_empty() {
+                has_vcv_onset = true;
+            }
+        } else if let Some((prefix, rest)) = alias.split_once(' ') {
+            if matches!(prefix, "a" | "i" | "u" | "e" | "o" | "n" | "N" | "*")
+                && !rest.trim().is_empty()
+            {
+                has_vcv_transition = true;
+            }
+        }
+    }
+    (has_vcv_onset && has_vcv_transition).then_some(crate::phonemizer::Phonemizer::JapaneseVcv.id())
 }
 
 fn parse_oto_file(
@@ -2698,6 +2726,48 @@ mod tests {
         fs::write(root.join("character.txt"), "name=third-even-longer\n").unwrap();
         let after = revalidating.load(&root).unwrap();
         assert!(!Arc::ptr_eq(&before, &after));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn loader_infers_japanese_vcv_phonemizer_only_for_vcv_alias_banks() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/work")
+            .join(format!("vcv-inference-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("character.txt"), "name=vcv-fixture\n").unwrap();
+        fs::write(
+            root.join("oto.ini"),
+            "a.wav=- あ,0,0,0,0,0\na.wav=a い,0,0,0,0,0\n",
+        )
+        .unwrap();
+        fs::write(root.join("a.wav"), []).unwrap();
+        let bank = load_installed_voicebank(&root).unwrap();
+        assert_eq!(
+            bank.info.default_phonemizer.as_deref(),
+            Some(phonemizer::Phonemizer::JapaneseVcv.id())
+        );
+
+        fs::write(root.join("oto.ini"), "a.wav=a,0,0,0,0,0\n").unwrap();
+        let bank = load_installed_voicebank(&root).unwrap();
+        assert_eq!(bank.info.default_phonemizer, None);
+
+        fs::write(
+            root.join("character.yaml"),
+            "default_phonemizer: OpenUtau.Plugin.Builtin.JapanesePresampPhonemizer\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("oto.ini"),
+            "a.wav=- あ,0,0,0,0,0\na.wav=a い,0,0,0,0,0\n",
+        )
+        .unwrap();
+        let bank = load_installed_voicebank(&root).unwrap();
+        assert_eq!(
+            bank.info.default_phonemizer.as_deref(),
+            Some(phonemizer::Phonemizer::JapanesePresamp.id())
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

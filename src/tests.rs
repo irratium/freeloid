@@ -916,6 +916,43 @@ voice_parts:
 }
 
 #[test]
+fn project_singer_resolution_adopts_voicebank_default_phonemizer() {
+    use freeloid_engine_utau::phonemizer::Phonemizer;
+
+    let fixture_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/work")
+        .join(format!("app-vcv-fixture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&fixture_root);
+    std::fs::create_dir_all(&fixture_root).unwrap();
+    std::fs::write(fixture_root.join("character.txt"), "name=VCV Fixture\n").unwrap();
+    let mut bank = freeloid_engine_utau::load_installed_voicebank(&fixture_root).unwrap();
+    let mut app = FreeloidApp::default();
+    let root = app.voicebank_dir().join("utau-vcv-fixture");
+    bank.root = root.clone();
+    bank.info.default_phonemizer = Some(Phonemizer::JapaneseVcv.id().into());
+    app.voicebanks.push(bank);
+    let _ = std::fs::remove_dir_all(&fixture_root);
+    let track = &mut app.project.tracks[0];
+    track.engine_id = model::UTAU_ENGINE_ID.into();
+    track.voicebank_name = Some("VCV Fixture".into());
+    track.singer_name = Some("VCV Fixture".into());
+    track.singer_id = Some("VCV Fixture".into());
+    track.phonemizer = Phonemizer::Default.id().into();
+
+    app.resolve_project_singers();
+
+    let track = &app.project.tracks[0];
+    assert_eq!(track.voicebank_path.as_deref(), root.to_str());
+    assert_eq!(track.phonemizer, Phonemizer::JapaneseVcv.id());
+
+    let track = &mut app.project.tracks[0];
+    track.phonemizer = Phonemizer::Default.id().into();
+    app.voicebanks[0].info.default_phonemizer = None;
+    app.resolve_project_singers();
+    assert_eq!(app.project.tracks[0].phonemizer, Phonemizer::Default.id());
+}
+
+#[test]
 fn per_note_phonemizer_override_selects_its_voicebank_alias() {
     use freeloid_engine_utau::phonemizer::Phonemizer;
 

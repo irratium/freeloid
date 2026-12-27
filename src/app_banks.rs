@@ -563,6 +563,13 @@ impl FreeloidApp {
                 track.voicebank_name = Some(bank.info.name.clone());
                 track.singer_name = Some(bank.info.name.clone());
                 track.singer_id = Some(bank.info.name.clone());
+                let fallback = engine::default_phonemizer_id(UTAU_ENGINE_ID).unwrap_or_default();
+                if (track.phonemizer.trim().is_empty() || track.phonemizer == fallback)
+                    && let Some(default_phonemizer) = bank.info.default_phonemizer.as_deref()
+                    && engine::supports_phonemizer(UTAU_ENGINE_ID, default_phonemizer)
+                {
+                    track.phonemizer = default_phonemizer.to_owned();
+                }
             }
         }
         self.selected_voicebank = self
