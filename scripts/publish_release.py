@@ -8,6 +8,7 @@ raw binaries (no archives, licenses or checksum files).
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import sys
@@ -25,10 +26,10 @@ def read_version(path: Path) -> int:
     return int(value)
 
 
-def api_request(method: str, url: str, token: str, data: bytes | None = None, headers=None):
+def api_request(method: str, url: str, auth: str, data: bytes | None = None, headers=None):
     request_headers = {
         "Accept": "application/json",
-        "Authorization": f"token {token}",
+        "Authorization": auth,
         "User-Agent": "freeloid-release-publisher",
     }
     if headers:
@@ -43,7 +44,7 @@ def api_request(method: str, url: str, token: str, data: bytes | None = None, he
         return error.code, body
 
 
-def upload_asset(api_base: str, repo: str, release_id: int, token: str, name: str, path: Path):
+def upload_asset(api_base: str, repo: str, release_id: int, auth: str, name: str, path: Path):
     boundary = f"----freeloid-{uuid.uuid4().hex}"
     content = path.read_bytes()
     payload = (
@@ -55,7 +56,7 @@ def upload_asset(api_base: str, repo: str, release_id: int, token: str, name: st
     status, response = api_request(
         "POST",
         url,
-        token,
+        auth,
         payload,
         {"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
@@ -93,7 +94,7 @@ def main() -> int:
                 f"--version {args.version} does not match VERSION file ({file_version})"
             )
     tag = f"v{version}"
-    linux_name = f"Freeloid-{version}-linux-x64"
+    linux_name = f"Freeloid-{version}-linux-x64-portable"
     windows_name = f"Freeloid-{version}-windows-x64-portable.exe"
     linux_path = (
         args.linux
@@ -115,6 +116,14 @@ def main() -> int:
 
     api_base = args.api_url.rstrip("/")
     token = os.environ.get("FREELOID_FORGEJO_TOKEN") or os.environ.get("FORGEJO_TOKEN") or ""
+    username = os.environ.get("FREELOID_FORGEJO_USER") or os.environ.get("FORGEJO_USER") or ""
+    password = os.environ.get("FREELOID_FORGEJO_PASSWORD") or os.environ.get("FORGEJO_PASSWORD") or ""
+    auth = ""
+    if token:
+        auth = f"token {token}"
+    elif username and password:
+        encoded = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+        auth = f"Basic {encoded}"
 
     print(f"Release: {tag} in {args.repo} ({api_base})")
     for name, path in assets:
@@ -122,10 +131,13 @@ def main() -> int:
     if not args.upload:
         print("Dry run: pass --upload to create the release and upload assets.")
         return 0
-    if not token:
-        raise SystemExit("set FREELOID_FORGEJO_TOKEN or FORGEJO_TOKEN for --upload")
+    if not auth:
+        raise SystemExit(
+            "set FREELOID_FORGEJO_TOKEN/FORGEJO_TOKEN or "
+            "FREELOID_FORGEJO_USER/FREELOID_FORGEJO_PASSWORD (FORGEJO_USER/FORGEJO_PASSWORD) for --upload"
+        )
 
-    status, existing = api_request("GET", f"{api_base}/repos/{args.repo}/releases/tags/{tag}", token)
+    status, existing = api_request("GET", f"{api_base}/repos/{args.repo}/releases/tags/{tag}", auth)
     if status == 200 and isinstance(existing, dict):
         release_id = int(existing["id"])
         print(f"Using existing release {tag} (id {release_id})")
@@ -141,7 +153,7 @@ def main() -> int:
         status, created = api_request(
             "POST",
             f"{api_base}/repos/{args.repo}/releases",
-            token,
+            auth,
             json.dumps(release_payload).encode(),
             {"Content-Type": "application/json"},
         )
@@ -153,7 +165,7 @@ def main() -> int:
         raise SystemExit(f"could not look up release {tag}: HTTP {status}: {existing}")
 
     status, release = api_request(
-        "GET", f"{api_base}/repos/{args.repo}/releases/{release_id}", token
+        "GET", f"{api_base}/repos/{args.repo}/releases/{release_id}", auth
     )
     if status != 200 or not isinstance(release, dict):
         raise SystemExit(f"could not read release {tag}: HTTP {status}: {release}")
@@ -166,7 +178,7 @@ def main() -> int:
         if name in existing_assets:
             print(f"Asset already exists, skipping: {name}")
             continue
-        upload_asset(api_base, args.repo, release_id, token, name, path)
+        upload_asset(api_base, args.repo, release_id, auth, name, path)
         print(f"Uploaded: {name}")
     return 0
 

@@ -10,7 +10,7 @@ if [ "$VERSION" -le 0 ]; then
   echo "VERSION must be a positive integer" >&2
   exit 1
 fi
-OUTPUT="$ROOT/build/Freeloid-${VERSION}-linux-x64"
+OUTPUT="$ROOT/build/Freeloid-${VERSION}-linux-x64-portable"
 CARGO_TARGET_DIR="$ROOT/target"
 export CARGO_TARGET_DIR
 cargo build --workspace --release --locked

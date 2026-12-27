@@ -179,7 +179,7 @@ freeloid --render --engine <engine> --voice <voice> --project <project> --output
 ./build.sh
 ```
 
-Builds the full workspace in release mode with the lockfile and stages the binary at `build/Freeloid-<version>-linux-x64` (`<version>` is the positive integer from `VERSION`).
+Builds the full workspace in release mode with the lockfile and stages the binary at `build/Freeloid-<version>-linux-x64-portable` (`<version>` is the positive integer from `VERSION`).
 
 ### Windows
 
@@ -201,7 +201,7 @@ Both Windows scripts stage `build/Freeloid-<version>-windows-x64-portable.exe` (
 
 Release binaries and Forgejo assets use versioned names:
 
-- `Freeloid-<version>-linux-x64`
+- `Freeloid-<version>-linux-x64-portable`
 - `Freeloid-<version>-windows-x64-portable.exe`
 
 ### Development checks
