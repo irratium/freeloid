@@ -1,4 +1,116 @@
 use super::*;
+use crate::tr;
+
+fn menu_label(label: String, shortcut: &str) -> String {
+    format!("{label:<30} {shortcut}")
+}
+
+fn localized_engine_setting_label(id: &str, label: &str) -> String {
+    match id {
+        "synthv.language" | "v6.language" | "v7.language" => {
+            tr!("engine_setting.language", "Language")
+        }
+        "synthv.seed" => tr!("engine_setting.acoustic_seed", "Acoustic seed"),
+        "synthv.pitch_seed" => tr!("engine_setting.pitch_seed", "Pitch seed"),
+        "synthv.model_version" => tr!("engine_setting.model", "Model"),
+        "synthv.model_identity" => tr!("engine_setting.model_identity", "Model identity"),
+        "v6.speaker" => tr!("engine_setting.voice", "Voice"),
+        "v7.speaker" => tr!("engine_setting.speaker", "Speaker"),
+        "v7.voice_type" => tr!("engine_setting.style", "Style"),
+        _ => label.to_owned(),
+    }
+}
+
+fn localized_engine_choice_label(label: &str) -> String {
+    match label {
+        "Auto" => tr!("engine_setting.auto", "Auto"),
+        "Default" => tr!("arrangement.default_engine", "Default"),
+        "Japanese" => tr!("language.japanese", "Japanese"),
+        "English" => tr!("language.english", "English"),
+        "Chinese" => tr!("language.chinese", "Chinese"),
+        "Voice language" => tr!("language.voice_language", "Voice language"),
+        "Japanese · Romaji" => tr!("language.japanese_romaji", "Japanese · Romaji"),
+        "Mandarin Chinese · X-SAMPA" => {
+            tr!("language.mandarin_xsampa", "Mandarin Chinese · X-SAMPA")
+        }
+        "English · ARPAbet" => tr!("language.english_arpabet", "English · ARPAbet"),
+        "Cantonese · X-SAMPA" => tr!("language.cantonese_xsampa", "Cantonese · X-SAMPA"),
+        "Spanish · X-SAMPA" => tr!("language.spanish_xsampa", "Spanish · X-SAMPA"),
+        other => other.to_owned(),
+    }
+}
+
+fn localized_engine_setting_help(help: &str) -> String {
+    match help {
+        "Reading supported languages from this voice…" => tr!(
+            "engine_setting.reading_languages",
+            "Reading supported languages from this voice…"
+        ),
+        "Reading supported languages and voices from this voice…" => tr!(
+            "engine_setting.reading_languages_voices",
+            "Reading supported languages and voices from this voice…"
+        ),
+        "Reading supported languages and styles from this voice…" => tr!(
+            "engine_setting.reading_languages_styles",
+            "Reading supported languages and styles from this voice…"
+        ),
+        "Enter the explicit model identity required by this voice" => tr!(
+            "engine_setting.model_identity_help",
+            "Enter the explicit model identity required by this voice"
+        ),
+        other => other.to_owned(),
+    }
+}
+
+fn localized_engine_setting_placeholder(placeholder: &str) -> String {
+    match placeholder {
+        "decimal or 0x hexadecimal" => tr!(
+            "engine_setting.model_identity_placeholder",
+            "decimal or 0x hexadecimal"
+        ),
+        other => other.to_owned(),
+    }
+}
+
+fn localized_engine_setting_info(id: &str, text: &str) -> String {
+    match id {
+        "synthv.styles_heading" => tr!("engine_setting.vocal_styles", "Vocal styles"),
+        "synthv.styles_pending" => tr!(
+            "engine_setting.reading_styles",
+            "Reading vocal styles supported by this voice…"
+        ),
+        "synthv.model_version" => text
+            .strip_prefix("Native DNNI model v")
+            .map(|version| {
+                tr!(
+                    "engine_setting.native_dnni_model",
+                    "Native DNNI model v{version}",
+                    version = version
+                )
+            })
+            .unwrap_or_else(|| text.to_owned()),
+        _ => text.to_owned(),
+    }
+}
+
+fn localized_phonemizer_name(name: &str) -> String {
+    match name {
+        "Default Phonemizer" => tr!("phonemizer.default", "Default Phonemizer"),
+        "Japanese VCV Phonemizer (legacy)" => {
+            tr!("phonemizer.japanese_vcv", "Japanese VCV Phonemizer (legacy)")
+        }
+        "Japanese CVVC Phonemizer (legacy)" => {
+            tr!("phonemizer.japanese_cvvc", "Japanese CVVC Phonemizer (legacy)")
+        }
+        "Japanese Presamp Phonemizer" => {
+            tr!("phonemizer.japanese_presamp", "Japanese Presamp Phonemizer")
+        }
+        "SynthV phone input" => tr!("phonemizer.synthv_phone_input", "SynthV phone input"),
+        "VOCALOID6 lyrics" => tr!("phonemizer.v6_lyrics", "VOCALOID6 lyrics"),
+        "VOCALOID7 lyrics" => tr!("phonemizer.v7_lyrics", "VOCALOID7 lyrics"),
+        other => other.to_owned(),
+    }
+}
 
 const ENGINE_PICKER_TILE_HEIGHT: f32 = 196.0;
 const ENGINE_PICKER_TILE_GAP: f32 = 2.0;
@@ -82,6 +194,8 @@ impl eframe::App for FreeloidApp {
         self.poll_synthv_banks(&ctx);
         self.poll_v6_import(&ctx);
         self.poll_v6_banks(&ctx);
+        self.poll_v7_import(&ctx);
+        self.poll_v7_banks(&ctx);
         self.poll_synthv_render(&ctx);
         self.poll_voice_settings(&ctx);
         self.ensure_keyboard_sample();
@@ -97,7 +211,11 @@ impl eframe::App for FreeloidApp {
             self.apply_voice_catalog_event(event);
         }
         if let Some(error) = self.audio.take_render_error() {
-            self.status = format!("Voice phrase render failed: {error}");
+            self.status = tr!(
+                "render.phrase_failed",
+                "Voice phrase render failed: {error}",
+                error = error
+            );
         }
         let background_elapsed = frame_started.elapsed();
         let viewport_width = ui.max_rect().width();
@@ -126,6 +244,9 @@ impl eframe::App for FreeloidApp {
         }
         if !self.v6_banks_scanned {
             self.scan_v6_banks();
+        }
+        if !self.v7_banks_scanned {
+            self.scan_v7_banks();
         }
         let voice_settings_target =
             self.project
@@ -245,42 +366,72 @@ impl eframe::App for FreeloidApp {
         ctx.set_visuals(visuals);
         egui::Panel::top("toolbar").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("New project                 Ctrl+N").clicked() {
+                ui.menu_button(tr!("menu.file", "File"), |ui| {
+                    if ui
+                        .button(menu_label(
+                            tr!("menu.new", "New project"),
+                            "Ctrl+N",
+                        ))
+                        .clicked()
+                    {
                         self.new_project();
                         ui.close();
                     }
-                    if ui.button("Open project…                 Ctrl+O").clicked() {
+                    if ui
+                        .button(menu_label(
+                            tr!("menu.open", "Open project…"),
+                            "Ctrl+O",
+                        ))
+                        .clicked()
+                    {
                         self.open();
                         ui.close();
                     }
                     if ui
-                        .button("Save project...                 Ctrl+S")
+                        .button(menu_label(
+                            tr!("menu.save", "Save project..."),
+                            "Ctrl+S",
+                        ))
                         .clicked()
                     {
                         self.save();
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button("Import any vocal synth format...").clicked() {
+                    if ui
+                        .button(tr!(
+                            "menu.import",
+                            "Import any vocal synth format..."
+                        ))
+                        .clicked()
+                    {
                         self.open();
                         ui.close();
                     }
-                    if ui.button("Export any vocal synth format...").clicked() {
+                    if ui
+                        .button(tr!(
+                            "menu.export",
+                            "Export any vocal synth format..."
+                        ))
+                        .clicked()
+                    {
                         self.show_export_picker = true;
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button("Import audio…").clicked() {
+                    if ui.button(tr!("menu.import_audio", "Import audio…")).clicked() {
                         self.import_audio();
                         ui.close();
                     }
                 });
-                ui.menu_button("Edit", |ui| {
+                ui.menu_button(tr!("menu.edit", "Edit"), |ui| {
                     if ui
                         .add_enabled(
                             !self.undo_stack.is_empty(),
-                            egui::Button::new("Undo                         Ctrl+Z"),
+                            egui::Button::new(menu_label(
+                                tr!("menu.undo", "Undo"),
+                                "Ctrl+Z",
+                            )),
                         )
                         .clicked()
                     {
@@ -290,7 +441,10 @@ impl eframe::App for FreeloidApp {
                     if ui
                         .add_enabled(
                             !self.redo_stack.is_empty(),
-                            egui::Button::new("Redo                         Ctrl+Y"),
+                            egui::Button::new(menu_label(
+                                tr!("menu.redo", "Redo"),
+                                "Ctrl+Y",
+                            )),
                         )
                         .clicked()
                     {
@@ -301,7 +455,10 @@ impl eframe::App for FreeloidApp {
                     if ui
                         .add_enabled(
                             self.selected_note.is_some() || !self.selected_notes.is_empty(),
-                            egui::Button::new("Delete notes                       Del"),
+                            egui::Button::new(menu_label(
+                                tr!("menu.delete_notes", "Delete notes"),
+                                "Del",
+                            )),
                         )
                         .clicked()
                     {
@@ -309,33 +466,60 @@ impl eframe::App for FreeloidApp {
                         ui.close();
                     }
                 });
-                ui.menu_button("Project", |ui| {
+                ui.menu_button(tr!("menu.project", "Project"), |ui| {
                     ui.label(&self.project.name);
                     ui.horizontal(|ui| {
-                        ui.label("Tempo");
+                        ui.label(tr!("project.tempo", "Tempo"));
                         ui.add(
                             egui::DragValue::new(self.project.bpm_mut(self.playhead as i32))
                                 .range(30.0..=300.0)
                                 .speed(0.5)
-                                .suffix(" BPM"),
+                                .suffix(tr!("unit.bpm", " BPM")),
                         );
                     });
                 });
-                ui.menu_button("Tools", |ui| {
-                    if ui.button("Voicebanks and singers…").clicked() {
+                ui.menu_button(tr!("menu.tools", "Tools"), |ui| {
+                    if ui
+                        .button(tr!("menu.voicebanks", "Voicebanks and singers…"))
+                        .clicked()
+                    {
                         self.start_new_track_flow();
                         ui.close();
                     }
-                    if ui.button("Voicebank catalog…").clicked() {
+                    if ui
+                        .button(tr!("menu.catalog", "Voicebank catalog…"))
+                        .clicked()
+                    {
                         self.open_voicebank_catalog();
                         ui.close();
                     }
                 });
-                ui.menu_button("Help", |ui| {
-                    ui.label(format!("Freeloid · version {}", updates::app_version()));
-                    ui.label("Free vocal synth editor");
+                ui.menu_button(tr!("menu.language", "Language"), |ui| {
+                    let current = i18n::current();
+                    for language in i18n::Language::ALL {
+                        if ui
+                            .selectable_label(current == language, language.native_name())
+                            .clicked()
+                        {
+                            i18n::set_language(language);
+                            crate::install_fonts(&ctx);
+                            ctx.request_repaint();
+                            ui.close();
+                        }
+                    }
+                });
+                ui.menu_button(tr!("menu.help", "Help"), |ui| {
+                    ui.label(tr!(
+                        "help.version",
+                        "Freeloid · version {version}",
+                        version = updates::app_version()
+                    ));
+                    ui.label(tr!("help.tagline", "Free vocal synth editor"));
                     ui.separator();
-                    if ui.button("Check for updates…").clicked() {
+                    if ui
+                        .button(tr!("help.check_updates", "Check for updates…"))
+                        .clicked()
+                    {
                         self.updates.open_window();
                         ui.close();
                     }
@@ -343,18 +527,33 @@ impl eframe::App for FreeloidApp {
                 let pending_voicebank_updates = self.voice_catalog.update_count();
                 if pending_voicebank_updates > 0
                     && ui
-                        .button(format!("Update voicebanks ({pending_voicebank_updates})"))
-                        .on_hover_text("Download and install all available voicebank updates")
+                        .button(tr!(
+                            "updates.update_voicebanks",
+                            "Update voicebanks ({count})",
+                            count = pending_voicebank_updates
+                        ))
+                        .on_hover_text(tr!(
+                            "updates.update_voicebanks_hover",
+                            "Download and install all available voicebank updates"
+                        ))
                         .clicked()
                 {
                     self.open_voicebank_catalog();
                     self.voice_catalog.start_update_all();
-                    self.status = "Updating voicebanks…".into();
+                    self.status =
+                        tr!("status.updating_voicebanks", "Updating voicebanks…");
                 }
             });
             ui.separator();
             ui.horizontal(|ui| {
-                if controls::icon(ui, 11, false, "Seek to start").clicked() {
+                if controls::icon(
+                    ui,
+                    11,
+                    false,
+                    &tr!("toolbar.seek_start", "Seek to start"),
+                )
+                .clicked()
+            {
                     self.seek(0.);
                     self.piano_scroll = 0.;
                     self.arrangement_scroll = 0.;
@@ -363,32 +562,63 @@ impl eframe::App for FreeloidApp {
                     ui,
                     if self.playing { 13 } else { 12 },
                     self.playing,
-                    "Play or pause · Space",
+                    &tr!("toolbar.play_pause", "Play or pause · Space"),
                 )
                 .clicked()
                 {
                     self.toggle_playback();
                 }
-                if ui.button("■").on_hover_text("Stop").clicked() {
+                if ui
+                    .button("■")
+                    .on_hover_text(tr!("toolbar.stop", "Stop"))
+                    .clicked()
+                {
                     self.audio.stop();
                     self.playing = false;
                     self.playhead = 0.;
                 }
-                if controls::icon(ui, 14, false, "Seek to end").clicked() {
+                if controls::icon(
+                    ui,
+                    14,
+                    false,
+                    &tr!("toolbar.seek_end", "Seek to end"),
+                )
+                .clicked()
+            {
                     self.seek(self.project.end() as f32);
                 }
                 ui.separator();
-                if controls::icon(ui, 15, self.loop_playback, "Loop").clicked() {
+                if controls::icon(
+                    ui,
+                    15,
+                    self.loop_playback,
+                    &tr!("toolbar.loop", "Loop"),
+                )
+                .clicked()
+            {
                     self.loop_playback = !self.loop_playback;
                 }
-                if controls::icon(ui, 16, self.project.metronome, "Metronome").clicked() {
+                if controls::icon(
+                    ui,
+                    16,
+                    self.project.metronome,
+                    &tr!("toolbar.metronome", "Metronome"),
+                )
+                .clicked()
+            {
                     self.project.metronome = !self.project.metronome;
                 }
-                accent_checkbox(ui, &mut self.playback_follow_notes, "Follow notes").on_hover_text(
-                    "Keep the playhead at the left edge and follow notes vertically",
-                );
+                accent_checkbox(
+                    ui,
+                    &mut self.playback_follow_notes,
+                    &tr!("toolbar.follow_notes", "Follow notes"),
+                )
+                .on_hover_text(tr!(
+                    "toolbar.follow_notes_hover",
+                    "Keep the playhead at the left edge and follow notes vertically"
+                ));
                 ui.separator();
-                ui.label("Position");
+                ui.label(tr!("common.position", "Position"));
                 ui.label(format!(
                     "{}",
                     self.project
@@ -399,12 +629,12 @@ impl eframe::App for FreeloidApp {
                         + 1
                 ));
                 ui.separator();
-                ui.label("Tempo");
+                ui.label(tr!("project.tempo", "Tempo"));
                 ui.add(
                     egui::DragValue::new(self.project.bpm_mut(self.playhead as i32))
                         .range(30.0..=300.0)
                         .speed(0.5)
-                        .suffix(" BPM"),
+                        .suffix(tr!("unit.bpm", " BPM")),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.small(&self.status);
@@ -423,7 +653,7 @@ impl eframe::App for FreeloidApp {
                         controls::RailGlyph::Settings,
                         self.show_inspector,
                         true,
-                        "Track settings",
+                        &tr!("inspector.title", "Track settings"),
                     )
                     .clicked()
                     {
@@ -438,7 +668,7 @@ impl eframe::App for FreeloidApp {
                         controls::RailGlyph::Bounce,
                         self.show_bounce,
                         true,
-                        "Bounce to files",
+                        &tr!("bounce.title", "Bounce to files"),
                     )
                     .clicked()
                     {
@@ -475,7 +705,10 @@ impl eframe::App for FreeloidApp {
                 .get(self.selected_track)
                 .is_some_and(|track| !track.audio_parts.is_empty())
             {
-                self.status = "Audio tracks cannot have a singer or voice engine".into();
+                self.status = tr!(
+                    "app.audio_no_singer_engine",
+                    "Audio tracks cannot have a singer or voice engine"
+                );
             } else {
                 self.creating_track_from_singer_picker = false;
                 self.singer_target_track = Some(self.selected_track);
@@ -562,6 +795,7 @@ impl eframe::App for FreeloidApp {
             let engine_logo = self.engine_texture(&ctx);
             let synthv_logo = self.synthv_texture(&ctx);
             let vocaloid6_logo = self.vocaloid6_texture(&ctx);
+            let vocaloid7_logo = self.vocaloid7_texture(&ctx);
             let fallback_logo = self.fallback_logo_texture(&ctx);
             let mut selected_voice_choice: Option<freeloid_engine_api::VoiceChoice> = None;
             let picker_voice_choices = match engine::backend(&self.new_track_engine_id) {
@@ -595,7 +829,7 @@ impl eframe::App for FreeloidApp {
                         name: bank.name.clone(),
                         root_path: bank.root.clone(),
                         voice_path: bank.voice_path.clone(),
-                        subtitle: "SynthV voice model".into(),
+                        subtitle: tr!("picker.synthv_voice_model", "SynthV voice model"),
                         artwork_path: bank.profile.clone().or(bank.portrait.clone()),
                         default_phonemizer: None,
                     })
@@ -608,7 +842,20 @@ impl eframe::App for FreeloidApp {
                         name: bank.name.clone(),
                         root_path: bank.root.clone(),
                         voice_path: bank.voice_path.clone(),
-                        subtitle: "VOCALOID6 voicebank".into(),
+                        subtitle: tr!("picker.v6_voicebank", "VOCALOID6 voicebank"),
+                        artwork_path: bank.profile.clone().or(bank.portrait.clone()),
+                        default_phonemizer: None,
+                    })
+                    .collect::<Vec<_>>(),
+                Ok(engine::Backend::V7) => self
+                    .v7_banks
+                    .iter()
+                    .map(|bank| freeloid_engine_api::VoiceChoice {
+                        engine_id: self.new_track_engine_id.clone(),
+                        name: bank.name.clone(),
+                        root_path: bank.root.clone(),
+                        voice_path: bank.voice_path.clone(),
+                        subtitle: tr!("picker.v7_voicebank", "VOCALOID7 voicebank"),
                         artwork_path: bank.profile.clone().or(bank.portrait.clone()),
                         default_phonemizer: None,
                     })
@@ -618,18 +865,18 @@ impl eframe::App for FreeloidApp {
             let mut voicebank_context_action = None;
             let mut close_singer_picker = false;
             let mut open_catalog_from_picker = false;
-            let singer_window = egui::Window::new("Select singer")
+            let singer_window = egui::Window::new(tr!("arrangement.select_singer", "Select singer"))
                 .id(egui::Id::unique("select_singer_modal"))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .title_bar(false)
                 .open(&mut singer_picker_open)
                 .collapsible(false)
                 .resizable(false)
-                .default_width(460.)
+                .fixed_size(egui::vec2(460., SINGER_PICKER_WINDOW_HEIGHT))
                 .show(&ctx, |ui| {
-                    ui.set_min_width(440.);
+                    ui.set_min_size(egui::vec2(440., SINGER_PICKER_WINDOW_HEIGHT - 14.));
                     ui.horizontal(|ui| {
-                        ui.heading("Select singer");
+                        ui.heading(tr!("arrangement.select_singer", "Select singer"));
                         let button_size = egui::vec2(32., 32.);
                         ui.add_space((ui.available_width() - button_size.x).max(0.));
                         if ui
@@ -638,16 +885,16 @@ impl eframe::App for FreeloidApp {
                                 egui::Button::new(egui::RichText::new("×").size(24.))
                                     .corner_radius(egui::CornerRadius::same(7)),
                             )
-                            .on_hover_text("Close")
+                            .on_hover_text(tr!("common.close", "Close"))
                             .clicked()
                         {
                             close_singer_picker = true;
                         }
                     });
                     ui.separator();
-                    ui.heading("Choose a voice engine");
+                    ui.heading(tr!("picker.choose_engine", "Choose a voice engine"));
                     ui.add_space(12.);
-                    let engine_buttons: [(&str, Option<&str>, Option<&egui::TextureHandle>); 3] = [
+                    let engine_buttons: [(&str, Option<&str>, Option<&egui::TextureHandle>); 4] = [
                         (
                             "UTAU",
                             Some(UTAU_ENGINE_ID),
@@ -663,10 +910,15 @@ impl eframe::App for FreeloidApp {
                             Some(model::V6_ENGINE_ID),
                             vocaloid6_logo.as_ref().or(fallback_logo.as_ref()),
                         ),
+                        (
+                            "VOCALOID7",
+                            Some(model::V7_ENGINE_ID),
+                            vocaloid7_logo.as_ref().or(fallback_logo.as_ref()),
+                        ),
                     ];
                     let available_width = ui.available_width();
                     let tile_size = egui::vec2(
-                        (available_width - ENGINE_PICKER_TILE_GAP * 2.) / 3.,
+                        (available_width - ENGINE_PICKER_TILE_GAP * 3.) / 4.,
                         ENGINE_PICKER_TILE_HEIGHT,
                     );
                     ui.scope(|ui| {
@@ -699,8 +951,11 @@ impl eframe::App for FreeloidApp {
                                             }
                                         }
                                     } else {
-                                        let message =
-                                            format!("{label} engine is not ready yet");
+                                        let message = tr!(
+                                            "picker.engine_not_ready",
+                                            "{label} engine is not ready yet",
+                                            label = label
+                                        );
                                         self.status = message.clone();
                                         self.engine_picker_notice = Some(message);
                                     }
@@ -715,15 +970,18 @@ impl eframe::App for FreeloidApp {
                     ui.add_space(8.);
                     if !self.creating_track_from_singer_picker {
                     ui.separator();
-                    ui.heading("Selection");
+                    ui.heading(tr!("picker.selection", "Selection"));
                     ui.horizontal(|ui| {
                         let all_tracks = accent_checkbox(
                             ui,
                             &mut self.assign_singer_to_all_tracks,
-                            "All tracks",
+                            &tr!("picker.all_tracks", "All tracks"),
                         );
                         let all_tracks_changed = all_tracks.changed();
-                        all_tracks.on_hover_text("Apply the selected voice to existing tracks");
+                        all_tracks.on_hover_text(tr!(
+                            "picker.all_tracks_hover",
+                            "Apply the selected voice to existing tracks"
+                        ));
                         if all_tracks_changed && !self.assign_singer_to_all_tracks {
                             self.override_singer_engine = false;
                         }
@@ -731,9 +989,12 @@ impl eframe::App for FreeloidApp {
                             accent_checkbox(
                                 ui,
                                 &mut self.override_singer_engine,
-                                "Override engine",
+                                &tr!("picker.override_engine", "Override engine"),
                             )
-                            .on_hover_text("Change every voice track to the selected voice engine");
+                            .on_hover_text(tr!(
+                                "picker.override_engine_hover",
+                                "Change every voice track to the selected voice engine"
+                            ));
                         }
                     });
                     ui.separator();
@@ -741,11 +1002,15 @@ impl eframe::App for FreeloidApp {
                     if engine::find(&self.new_track_engine_id)
                         .is_some_and(|item| item.backend == engine::Backend::Utau)
                     {
-                        ui.heading("Installed voicebanks");
-                        ui.label("Drop a ZIP here, or import one from disk.");
+                        ui.heading(tr!("picker.installed_voicebanks", "Installed voicebanks"));
+                        ui.label(tr!(
+                            "picker.drop_zip",
+                            "Drop a ZIP here, or import one from disk."
+                        ));
                         let fallback_logo = self.fallback_logo_texture(ui.ctx());
                         egui::ScrollArea::vertical()
                             .max_height(230.)
+                            .auto_shrink([false, false])
                             .show_rows(ui, 70., self.voicebanks.len(), |ui, rows| {
                                 for index in rows {
                                     let image_path = {
@@ -852,7 +1117,13 @@ impl eframe::App for FreeloidApp {
                                                             bank.info
                                                                 .voice
                                                                 .as_deref()
-                                                                .unwrap_or("Singer"),
+                                                                .map(str::to_owned)
+                                                                .unwrap_or_else(|| {
+                                                                    tr!(
+                                                                        "picker.singer_fallback",
+                                                                        "Singer"
+                                                                    )
+                                                                }),
                                                         );
                                                     },
                                                 );
@@ -873,13 +1144,13 @@ impl eframe::App for FreeloidApp {
                                     }
                                     let folder = self.utau_bank_storage_root(&bank.root);
                                     response.context_menu(|ui| {
-                                        if ui.button("Open folder").clicked() {
+                                        if ui.button(tr!("common.open_folder", "Open folder")).clicked() {
                                             voicebank_context_action = Some(
                                                 VoicebankContextAction::OpenFolder(folder.clone()),
                                             );
                                             ui.close();
                                         }
-                                        if ui.button("Delete").clicked() {
+                                        if ui.button(tr!("common.delete", "Delete")).clicked() {
                                             voicebank_context_action = Some(
                                                 VoicebankContextAction::Delete(folder.clone()),
                                             );
@@ -892,13 +1163,15 @@ impl eframe::App for FreeloidApp {
                     } else if engine::find(&self.new_track_engine_id)
                         .is_some_and(|item| item.backend == engine::Backend::SynthV)
                     {
-                        ui.heading("SynthV voice");
-                        ui.label(
-                            "Voices are loaded in process. Native families show their runtime status.",
-                        );
+                        ui.heading(tr!("banks.synthv_voice_fallback", "SynthV voice"));
+                        ui.label(tr!(
+                            "picker.synthv_info",
+                            "Voices are loaded in process. Native families show their runtime status."
+                        ));
                         let fallback_logo = self.fallback_logo_texture(ui.ctx());
                         egui::ScrollArea::vertical()
                             .max_height(230.)
+                            .auto_shrink([false, false])
                             .show_rows(ui, 70., self.synthv_banks.len(), |ui, rows| {
                                 for index in rows {
                                     let bank = self.synthv_banks[index].clone();
@@ -951,7 +1224,7 @@ impl eframe::App for FreeloidApp {
                                                             .size(17.)
                                                             .strong(),
                                                     );
-                                                    ui.small("SynthV voice model");
+                                                    ui.small(tr!("picker.synthv_voice_model", "SynthV voice model"));
                                                 });
                                             });
                                         })
@@ -970,13 +1243,13 @@ impl eframe::App for FreeloidApp {
                                     }
                                     let folder = bank.root.clone();
                                     response.context_menu(|ui| {
-                                        if ui.button("Open folder").clicked() {
+                                        if ui.button(tr!("common.open_folder", "Open folder")).clicked() {
                                             voicebank_context_action = Some(
                                                 VoicebankContextAction::OpenFolder(folder.clone()),
                                             );
                                             ui.close();
                                         }
-                                        if ui.button("Delete").clicked() {
+                                        if ui.button(tr!("common.delete", "Delete")).clicked() {
                                             voicebank_context_action = Some(
                                                 VoicebankContextAction::Delete(folder.clone()),
                                             );
@@ -988,11 +1261,15 @@ impl eframe::App for FreeloidApp {
                     } else if engine::find(&self.new_track_engine_id)
                         .is_some_and(|item| item.backend == engine::Backend::V6)
                     {
-                        ui.heading("VOCALOID6 voice");
-                        ui.label("Installed VOCALOID6 voicebanks. Drop a ZIP here to import.");
+                        ui.heading(tr!("banks.v6_voice_fallback", "VOCALOID6 voice"));
+                        ui.label(tr!(
+                            "picker.v6_info",
+                            "Installed VOCALOID6 voicebanks. Drop a ZIP here to import."
+                        ));
                         let fallback_logo = self.fallback_logo_texture(ui.ctx());
                         egui::ScrollArea::vertical()
                             .max_height(230.)
+                            .auto_shrink([false, false])
                             .show_rows(ui, 70., self.v6_banks.len(), |ui, rows| {
                                 for index in rows {
                                     let bank = self.v6_banks[index].clone();
@@ -1045,7 +1322,7 @@ impl eframe::App for FreeloidApp {
                                                             .size(17.)
                                                             .strong(),
                                                     );
-                                                    ui.small("VOCALOID6 voicebank");
+                                                    ui.small(tr!("picker.v6_voicebank", "VOCALOID6 voicebank"));
                                                 });
                                             });
                                         })
@@ -1064,13 +1341,111 @@ impl eframe::App for FreeloidApp {
                                     }
                                     let folder = bank.root.clone();
                                     response.context_menu(|ui| {
-                                        if ui.button("Open folder").clicked() {
+                                        if ui.button(tr!("common.open_folder", "Open folder")).clicked() {
                                             voicebank_context_action = Some(
                                                 VoicebankContextAction::OpenFolder(folder.clone()),
                                             );
                                             ui.close();
                                         }
-                                        if ui.button("Delete").clicked() {
+                                        if ui.button(tr!("common.delete", "Delete")).clicked() {
+                                            voicebank_context_action = Some(
+                                                VoicebankContextAction::Delete(folder.clone()),
+                                            );
+                                            ui.close();
+                                        }
+                                    });
+                                }
+                            });
+                    } else if engine::find(&self.new_track_engine_id)
+                        .is_some_and(|item| item.backend == engine::Backend::V7)
+                    {
+                        ui.heading(tr!("banks.v7_voice_fallback", "VOCALOID7 voice"));
+                        ui.label(tr!(
+                            "picker.v7_info",
+                            "Installed VOCALOID7 voicebanks. Drop a ZIP here to import."
+                        ));
+                        let fallback_logo = self.fallback_logo_texture(ui.ctx());
+                        egui::ScrollArea::vertical()
+                            .max_height(230.)
+                            .auto_shrink([false, false])
+                            .show_rows(ui, 70., self.v7_banks.len(), |ui, rows| {
+                                for index in rows {
+                                    let bank = self.v7_banks[index].clone();
+                                    let selected = self
+                                        .singer_target_track
+                                        .and_then(|i| self.project.tracks.get(i))
+                                        .is_some_and(|track| {
+                                            track.voicebank_path.as_deref()
+                                                == Some(bank.voice_path.to_string_lossy().as_ref())
+                                        });
+                                    let response = egui::Frame::group(ui.style())
+                                        .fill(if selected {
+                                            accent_primary().linear_multiply(0.30)
+                                        } else {
+                                            Color32::from_gray(37)
+                                        })
+                                        .stroke(Stroke::new(
+                                            if selected { 2. } else { 1. },
+                                            if selected {
+                                                accent_hover()
+                                            } else {
+                                                Color32::from_gray(75)
+                                            },
+                                        ))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.set_min_height(62.);
+                                            ui.set_max_height(62.);
+                                            ui.horizontal(|ui| {
+                                                ui.allocate_ui(egui::vec2(68., 62.), |ui| {
+                                                    if let Some(texture) =
+                                                        self.v7_bank_texture(ui.ctx(), index)
+                                                    {
+                                                        ui.image((
+                                                            texture.id(),
+                                                            egui::vec2(58., 58.),
+                                                        ));
+                                                    } else if let Some(texture) = fallback_logo.as_ref() {
+                                                        ui.image((
+                                                            texture.id(),
+                                                            egui::vec2(58., 58.),
+                                                        ));
+                                                    } else {
+                                                        ui.allocate_space(egui::vec2(58., 58.));
+                                                    }
+                                                });
+                                                ui.vertical(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(&bank.name)
+                                                            .size(17.)
+                                                            .strong(),
+                                                    );
+                                                    ui.small(tr!("picker.v7_voicebank", "VOCALOID7 voicebank"));
+                                                });
+                                            });
+                                        })
+                                        .response
+                                        .interact(Sense::click());
+                                    if response.clicked() {
+                                        selected_voice_choice = picker_voice_choices.get(index).cloned();
+                                    }
+                                    if response.hovered() {
+                                        ui.painter().rect_stroke(
+                                            response.rect,
+                                            4.,
+                                            Stroke::new(1.5, accent_hover()),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                    let folder = bank.root.clone();
+                                    response.context_menu(|ui| {
+                                        if ui.button(tr!("common.open_folder", "Open folder")).clicked() {
+                                            voicebank_context_action = Some(
+                                                VoicebankContextAction::OpenFolder(folder.clone()),
+                                            );
+                                            ui.close();
+                                        }
+                                        if ui.button(tr!("common.delete", "Delete")).clicked() {
                                             voicebank_context_action = Some(
                                                 VoicebankContextAction::Delete(folder.clone()),
                                             );
@@ -1086,7 +1461,7 @@ impl eframe::App for FreeloidApp {
                                 if ui
                                     .add_sized(
                                         [190., 38.],
-                                        egui::Button::new("Install voicebank ZIP…"),
+                                        egui::Button::new(tr!("picker.install_zip", "Install voicebank ZIP…")),
                                     )
                                     .clicked()
                                 {
@@ -1097,7 +1472,7 @@ impl eframe::App for FreeloidApp {
                                 if ui
                                     .add_sized(
                                         [190., 38.],
-                                        egui::Button::new("Install voicebank SVPK…"),
+                                        egui::Button::new(tr!("picker.install_svpk", "Install voicebank SVPK…")),
                                     )
                                     .clicked()
                                 {
@@ -1108,11 +1483,22 @@ impl eframe::App for FreeloidApp {
                                 if ui
                                     .add_sized(
                                         [190., 38.],
-                                        egui::Button::new("Install voicebank ZIP…"),
+                                        egui::Button::new(tr!("picker.install_zip", "Install voicebank ZIP…")),
                                     )
                                     .clicked()
                                 {
                                     self.import_v6_voice();
+                                }
+                            }
+                            Some(engine::Backend::V7) => {
+                                if ui
+                                    .add_sized(
+                                        [190., 38.],
+                                        egui::Button::new(tr!("picker.install_zip", "Install voicebank ZIP…")),
+                                    )
+                                    .clicked()
+                                {
+                                    self.import_v7_voice();
                                 }
                             }
                             None => {}
@@ -1120,7 +1506,7 @@ impl eframe::App for FreeloidApp {
                         if ui
                             .add_sized(
                                 [190., 38.],
-                                egui::Button::new("Voicebank catalog…"),
+                                egui::Button::new(tr!("menu.catalog", "Voicebank catalog…")),
                             )
                             .clicked()
                         {
@@ -1154,6 +1540,8 @@ impl eframe::App for FreeloidApp {
                         self.preload_synthv_portrait(&ctx, &voice.voice_path);
                     } else if voice.engine_id == model::V6_ENGINE_ID {
                         self.preload_v6_portrait(&ctx, &voice.voice_path);
+                    } else if voice.engine_id == model::V7_ENGINE_ID {
+                        self.preload_v7_portrait(&ctx, &voice.voice_path);
                     }
                     self.apply_voice_choice(&voice);
                 }
@@ -1167,8 +1555,20 @@ impl eframe::App for FreeloidApp {
                 match action {
                     VoicebankContextAction::OpenFolder(folder) => {
                         self.status = open_folder_in_file_manager(&folder).map_or_else(
-                            |error| format!("Could not open folder: {error}"),
-                            |_| format!("Opened {}", folder.display()),
+                            |error| {
+                                tr!(
+                                    "picker.open_folder_failed",
+                                    "Could not open folder: {error}",
+                                    error = error
+                                )
+                            },
+                            |_| {
+                                tr!(
+                                    "picker.folder_opened",
+                                    "Opened {folder}",
+                                    folder = folder.display()
+                                )
+                            },
                         );
                     }
                     VoicebankContextAction::Delete(folder) => {
@@ -1206,7 +1606,7 @@ impl eframe::App for FreeloidApp {
                     }
                 }
             };
-            egui::Window::new("Export format")
+            egui::Window::new(tr!("export.title", "Export format"))
                 .id(egui::Id::unique("export_format_modal"))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .title_bar(false)
@@ -1217,7 +1617,7 @@ impl eframe::App for FreeloidApp {
                 .show(&ctx, |ui| {
                     ui.set_min_width(680.);
                     ui.horizontal(|ui| {
-                        ui.heading("Export to a vocal synth format");
+                        ui.heading(tr!("export.heading", "Export to a vocal synth format"));
                         let button_size = egui::vec2(32., 32.);
                         ui.add_space((ui.available_width() - button_size.x).max(0.));
                         if ui
@@ -1226,7 +1626,7 @@ impl eframe::App for FreeloidApp {
                                 egui::Button::new(egui::RichText::new("×").size(24.))
                                     .corner_radius(egui::CornerRadius::same(7)),
                             )
-                            .on_hover_text("Close")
+                            .on_hover_text(tr!("common.close", "Close"))
                             .clicked()
                         {
                             close_export_picker = true;
@@ -1236,7 +1636,7 @@ impl eframe::App for FreeloidApp {
                     egui::ScrollArea::vertical()
                         .max_height(520.)
                         .show(ui, |ui| {
-                            ui.heading("Popular formats");
+                            ui.heading(tr!("export.popular", "Popular formats"));
                             ui.add_space(8.);
                             ui.horizontal_wrapped(|ui| {
                                 for extension in popular {
@@ -1244,7 +1644,7 @@ impl eframe::App for FreeloidApp {
                                 }
                             });
                             ui.add_space(18.);
-                            ui.heading("Other formats");
+                            ui.heading(tr!("export.other", "Other formats"));
                             ui.add_space(8.);
                             ui.horizontal_wrapped(|ui| {
                                 for extension in other {
@@ -1264,7 +1664,7 @@ impl eframe::App for FreeloidApp {
             }
         }
         if self.v6_import.is_some() {
-            egui::Window::new("Installing VOCALOID6 voice")
+            egui::Window::new(tr!("install.v6_title", "Installing VOCALOID6 voice"))
                 .id(egui::Id::unique("v6_voice_install_progress"))
                 .title_bar(false)
                 .collapsible(false)
@@ -1272,15 +1672,37 @@ impl eframe::App for FreeloidApp {
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(&ctx, |ui| {
                     ui.set_min_width(340.);
-                    ui.label("Installing and validating VOCALOID6 voice…");
+                    ui.label(tr!(
+                        "install.v6_body",
+                        "Installing and validating VOCALOID6 voice…"
+                    ));
                     ui.add(
                         egui::ProgressBar::new(self.v6_import_progress)
                             .desired_width(ui.available_width()),
                     );
                 });
         }
+        if self.v7_import.is_some() {
+            egui::Window::new(tr!("install.v7_title", "Installing VOCALOID7 voice"))
+                .id(egui::Id::unique("v7_voice_install_progress"))
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.set_min_width(340.);
+                    ui.label(tr!(
+                        "install.v7_body",
+                        "Installing and validating VOCALOID7 voice…"
+                    ));
+                    ui.add(
+                        egui::ProgressBar::new(self.v7_import_progress)
+                            .desired_width(ui.available_width()),
+                    );
+                });
+        }
         if self.synthv_import.is_some() {
-            egui::Window::new("Installing SynthV voice")
+            egui::Window::new(tr!("install.synthv_title", "Installing SynthV voice"))
                 .id(egui::Id::unique("synthv_voice_install_progress"))
                 .title_bar(false)
                 .collapsible(false)
@@ -1288,7 +1710,10 @@ impl eframe::App for FreeloidApp {
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(&ctx, |ui| {
                     ui.set_min_width(340.);
-                    ui.label("Installing and validating SynthV voice…");
+                    ui.label(tr!(
+                        "install.synthv_body",
+                        "Installing and validating SynthV voice…"
+                    ));
                     ui.add(
                         egui::ProgressBar::new(self.synthv_import_progress)
                             .desired_width(ui.available_width()),
@@ -1296,7 +1721,7 @@ impl eframe::App for FreeloidApp {
                 });
         }
         if self.voicebank_import.is_some() {
-            egui::Window::new("Installing voicebank")
+            egui::Window::new(tr!("install.utau_title", "Installing voicebank"))
                 .id(egui::Id::unique("utau_voice_install_progress"))
                 .title_bar(false)
                 .collapsible(false)
@@ -1328,7 +1753,7 @@ impl eframe::App for FreeloidApp {
             painter.text(
                 viewport.center(),
                 egui::Align2::CENTER_CENTER,
-                "Drop files here to import them one by one",
+                tr!("drop.hint", "Drop files here to import them one by one"),
                 egui::FontId::proportional(24.0),
                 Color32::WHITE,
             );
@@ -1348,25 +1773,31 @@ impl eframe::App for FreeloidApp {
             let response =
                 egui::Modal::new(egui::Id::unique("project-import-choice")).show(&ctx, |ui| {
                     ui.heading(if is_midi {
-                        "Import MIDI"
+                        tr!("import.midi_title", "Import MIDI")
                     } else {
-                        "Import project file"
+                        tr!("import.project_title", "Import project file")
                     });
                     ui.label(source);
                     ui.label(if is_midi {
-                        "How would you like to import this MIDI file?"
+                        tr!(
+                            "import.midi_question",
+                            "How would you like to import this MIDI file?"
+                        )
                     } else {
-                        "How would you like to use this file?"
+                        tr!(
+                            "import.project_question",
+                            "How would you like to use this file?"
+                        )
                     });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Create new tracks").clicked() {
+                        if ui.button(tr!("import.create_tracks", "Create new tracks")).clicked() {
                             add_tracks = true;
                         }
-                        if ui.button("Open as new project").clicked() {
+                        if ui.button(tr!("import.open_new", "Open as new project")).clicked() {
                             open_new = true;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr!("common.cancel", "Cancel")).clicked() {
                             cancel = true;
                         }
                     });
@@ -1377,7 +1808,7 @@ impl eframe::App for FreeloidApp {
                 self.apply_pending_project_import(true);
             } else if cancel || response.should_close() {
                 self.pending_project_import = None;
-                self.status = "Project import cancelled".into();
+                self.status = tr!("import.cancelled", "Project import cancelled");
             }
         }
         self.advance_drop_queue();
@@ -1391,7 +1822,7 @@ impl eframe::App for FreeloidApp {
             painter.text(
                 panel.center(),
                 egui::Align2::CENTER_CENTER,
-                "Rendering audio...",
+                tr!("render.audio_overlay", "Rendering audio..."),
                 egui::FontId::proportional(18.),
                 Color32::WHITE,
             );
@@ -1446,7 +1877,7 @@ impl eframe::App for FreeloidApp {
                 if self.loop_playback {
                     self.toggle_playback();
                 } else {
-                    self.status = "Preview finished".into();
+                    self.status = tr!("app.preview_finished", "Preview finished");
                 }
             }
         } else {
@@ -1501,6 +1932,7 @@ impl eframe::App for FreeloidApp {
             utau: self.engine_texture(&ctx),
             synthv: self.synthv_texture(&ctx),
             v6: self.vocaloid6_texture(&ctx),
+            v7: self.vocaloid7_texture(&ctx),
             fallback: self.fallback_logo_texture(&ctx),
         };
         self.voice_catalog
@@ -1637,8 +2069,12 @@ impl FreeloidApp {
                 .show(ui, |ui| {
                     ui.set_width(RIGHT_PANEL_WIDTH);
                     ui.horizontal(|ui| {
-                        ui.heading("Track settings");
-                        if ui.small_button("×").on_hover_text("Close panel").clicked() {
+                        ui.heading(tr!("inspector.title", "Track settings"));
+                        if ui
+                            .small_button("×")
+                            .on_hover_text(tr!("common.close_panel", "Close panel"))
+                            .clicked()
+                        {
                             close_inspector = true;
                         }
                     });
@@ -1670,39 +2106,42 @@ impl FreeloidApp {
                             .unwrap_or_default();
                         let inspector_axis = self.project.axis();
                         if let Some(track) = self.project.tracks.get_mut(self.selected_track) {
-                            ui.heading("General settings");
+                            ui.heading(tr!("inspector.general", "General settings"));
                             ui.text_edit_singleline(&mut track.name);
                             ui.horizontal(|ui| {
-                                accent_checkbox(ui, &mut track.mute, "Mute");
-                                if accent_checkbox(ui, &mut track.solo, "Solo").changed() {
+                                accent_checkbox(ui, &mut track.mute, &tr!("inspector.mute", "Mute"));
+                                if accent_checkbox(ui, &mut track.solo, &tr!("inspector.solo", "Solo")).changed() {
                                     *inspector_solo_change =
                                         Some((self.selected_track, track.solo));
                                 }
                             });
-                            ui.label("Level");
+                            ui.label(tr!("inspector.level", "Level"));
                             ui.add(
                                 egui::Slider::new(&mut track.volume, 0.0..=2.0).show_value(true),
                             );
-                            ui.label("Pan");
+                            ui.label(tr!("arrangement.pan", "Pan"));
                             ui.add(egui::Slider::new(&mut track.pan, -1.0..=1.0).show_value(true));
                             if self.selected_audio.is_none()
                                 && let Some(part) = track.voice_parts.get_mut(self.selected_part)
                             {
-                                ui.heading("Selected part");
-                                ui.label("Name");
+                                ui.heading(tr!("inspector.selected_part", "Selected part"));
+                                ui.label(tr!("inspector.name", "Name"));
                                 ui.text_edit_singleline(&mut part.name);
                                 let bar_length = inspector_axis.meter(part.position).length();
                                 ui.horizontal(|ui| {
-                                    ui.label("Start");
+                                    ui.label(tr!("inspector.start", "Start"));
                                     ui.add(
                                         egui::DragValue::new(&mut part.position)
                                             .range(i32::MIN..=i32::MAX)
-                                            .suffix(" ticks"),
+                                            .suffix(tr!("unit.ticks", " ticks")),
                                     );
                                 });
                                 let mut auto_length = part.duration <= 0;
                                 if ui
-                                    .checkbox(&mut auto_length, "Fit length to bars")
+                                    .checkbox(
+                                        &mut auto_length,
+                                        tr!("inspector.fit_length", "Fit length to bars"),
+                                    )
                                     .changed()
                                 {
                                     part.duration = if auto_length {
@@ -1712,25 +2151,26 @@ impl FreeloidApp {
                                     };
                                 }
                                 if auto_length {
-                                    ui.small(format!(
-                                        "Automatic length: {} ticks",
-                                        part.length(bar_length)
+                                    ui.small(tr!(
+                                        "inspector.auto_length",
+                                        "Automatic length: {ticks} ticks",
+                                        ticks = part.length(bar_length)
                                     ));
                                 } else {
                                     let minimum_length = part.min_length();
                                     ui.horizontal(|ui| {
-                                        ui.label("Length");
+                                        ui.label(tr!("inspector.length", "Length"));
                                         ui.add(
                                             egui::DragValue::new(&mut part.duration)
                                                 .range(minimum_length..=i32::MAX)
-                                                .suffix(" ticks"),
+                                                .suffix(tr!("unit.ticks", " ticks")),
                                         );
                                     });
                                 }
                             }
                             if track.audio_parts.is_empty() {
                                 ui.separator();
-                                ui.heading("Voice settings");
+                                ui.heading(tr!("inspector.voice_settings", "Voice settings"));
                                 let voice_label = track
                                     .singer_name
                                     .as_deref()
@@ -1739,7 +2179,7 @@ impl FreeloidApp {
                                             .map_or(track.engine_id.as_str(), |item| item.name);
                                         format!("{name} • {engine_name}")
                                     })
-                                    .unwrap_or_else(|| "Select voice…".to_owned());
+                                    .unwrap_or_else(|| tr!("picker.select_voice", "Select voice…"));
                                 if ui
                                     .add_sized(
                                         [ui.available_width(), 38.],
@@ -1752,7 +2192,10 @@ impl FreeloidApp {
                                     *open_singer_picker = true;
                                 }
                                 if !track.engine_is_selected() {
-                                    ui.small("Choose an engine to configure voice settings");
+                                    ui.small(tr!(
+                                        "inspector.choose_engine",
+                                        "Choose an engine to configure voice settings"
+                                    ));
                                 } else if let Some(voice_engine) = engine::find(&track.engine_id) {
                                     let settings_context = freeloid_engine_api::EngineSettingsContext {
                                         languages: language_choices.to_vec(),
@@ -1767,6 +2210,10 @@ impl FreeloidApp {
                                         track,
                                         &settings_context,
                                     ) {
+                                        let setting_label = localized_engine_setting_label(
+                                            &setting.id,
+                                            &setting.label,
+                                        );
                                         let mut value = setting.value;
                                         let mut changed = false;
                                         match &mut value {
@@ -1777,7 +2224,10 @@ impl FreeloidApp {
                                                 let selected_label = options
                                                     .iter()
                                                     .find(|(option, _)| option == selected)
-                                                    .map_or("Select…", |(_, label)| label.as_str());
+                                                    .map_or_else(
+                                                        || tr!("inspector.select_placeholder", "Select…"),
+                                                        |(_, label)| localized_engine_choice_label(label),
+                                                    );
                                                 egui::ComboBox::from_id_salt((
                                                     "engine_setting",
                                                     &track.engine_id,
@@ -1791,7 +2241,7 @@ impl FreeloidApp {
                                                             .selectable_value(
                                                                 selected,
                                                                 option.clone(),
-                                                                label.as_str(),
+                                                                localized_engine_choice_label(label),
                                                             )
                                                             .changed();
                                                     }
@@ -1799,7 +2249,7 @@ impl FreeloidApp {
                                             }
                                             freeloid_engine_api::EngineSettingValue::Unsigned(number) => {
                                                 ui.horizontal(|ui| {
-                                                    ui.label(&setting.label);
+                                                    ui.label(&setting_label);
                                                     changed = ui
                                                         .add(
                                                             egui::DragValue::new(number)
@@ -1810,19 +2260,19 @@ impl FreeloidApp {
                                             }
                                             freeloid_engine_api::EngineSettingValue::Text(text) => {
                                                 ui.horizontal(|ui| {
-                                                    ui.label(&setting.label);
+                                                    ui.label(&setting_label);
                                                     let mut text_value = text.clone().unwrap_or_default();
                                                     changed |= ui
                                                         .add(
                                                             egui::TextEdit::singleline(&mut text_value)
-                                                                .hint_text(setting.placeholder.as_deref().unwrap_or("Enter a value"))
+                                                                .hint_text(setting.placeholder.as_deref().map(localized_engine_setting_placeholder).unwrap_or_else(|| tr!("inspector.enter_value", "Enter a value")))
                                                                 .desired_width(150.0),
                                                         )
                                                         .changed();
                                                     if changed {
                                                         *text = (!text_value.is_empty()).then_some(text_value);
                                                     }
-                                                    if text.is_some() && ui.small_button("Clear").clicked() {
+                                                    if text.is_some() && ui.small_button(tr!("inspector.clear", "Clear")).clicked() {
                                                         *text = None;
                                                         changed = true;
                                                     }
@@ -1834,8 +2284,8 @@ impl FreeloidApp {
                                                 maximum,
                                             } => {
                                                 ui.horizontal(|ui| {
-                                                    if !setting.label.is_empty() {
-                                                        ui.label(&setting.label);
+                                                    if !setting_label.is_empty() {
+                                                        ui.label(&setting_label);
                                                     }
                                                     changed = ui
                                                         .add(
@@ -1846,7 +2296,10 @@ impl FreeloidApp {
                                                 });
                                             }
                                             freeloid_engine_api::EngineSettingValue::Information(text) => {
-                                                ui.small(text);
+                                                ui.small(localized_engine_setting_info(
+                                                    &setting.id,
+                                                    text,
+                                                ));
                                             }
                                         }
                                         if changed {
@@ -1857,14 +2310,17 @@ impl FreeloidApp {
                                                 engine::apply_setting(track, &setting.id, value);
                                         }
                                         if let Some(help) = setting.help {
-                                            ui.small(help);
+                                            ui.small(localized_engine_setting_help(&help));
                                         }
                                     }
                                     let phonemizers = voice_engine.phonemizers();
                                     let selected = phonemizers
                                         .iter()
                                         .find(|kind| kind.id == track.phonemizer)
-                                        .map_or("Custom phonemizer", |kind| kind.name);
+                                        .map_or_else(
+                                            || tr!("inspector.custom_phonemizer", "Custom phonemizer"),
+                                            |kind| localized_phonemizer_name(&kind.name),
+                                        );
                                     egui::ComboBox::from_id_salt("track_phonemizer")
                                         .selected_text(selected)
                                         .width(ui.available_width())
@@ -1873,7 +2329,7 @@ impl FreeloidApp {
                                                 ui.selectable_value(
                                                     &mut track.phonemizer,
                                                     kind.id.to_owned(),
-                                                    kind.name,
+                                                    localized_phonemizer_name(&kind.name),
                                                 );
                                             }
                                         });
@@ -1883,14 +2339,18 @@ impl FreeloidApp {
                                 .selected_audio
                                 .and_then(|index| track.audio_parts.get_mut(index))
                             {
-                                ui.heading("Selected audio part");
-                                ui.label("Name");
+                                ui.heading(tr!("inspector.selected_audio_part", "Selected audio part"));
+                                ui.label(tr!("inspector.name", "Name"));
                                 ui.text_edit_singleline(&mut audio.name);
                                 if let Some(file_name) = std::path::Path::new(&audio.path)
                                     .file_name()
                                     .and_then(|name| name.to_str())
                                 {
-                                    ui.small(format!("Source: {file_name}"));
+                                    ui.small(tr!(
+                                        "inspector.source_file",
+                                        "Source: {file_name}",
+                                        file_name = file_name
+                                    ));
                                 }
                                 let source_exists = std::path::Path::new(&audio.path).is_file();
                                 ui.colored_label(
@@ -1900,26 +2360,26 @@ impl FreeloidApp {
                                         Color32::from_rgb(235, 104, 112)
                                     },
                                     if source_exists {
-                                        "Source file available"
+                                        tr!("inspector.source_available", "Source file available")
                                     } else {
-                                        "Source file missing"
+                                        tr!("inspector.source_missing", "Source file missing")
                                     },
                                 );
                                 ui.add(egui::Label::new(audio.path.clone()).wrap());
                                 ui.horizontal(|ui| {
-                                    ui.label("Start");
+                                    ui.label(tr!("inspector.start", "Start"));
                                     ui.add(
                                         egui::DragValue::new(&mut audio.position)
                                             .range(0..=i32::MAX)
-                                            .suffix(" ticks"),
+                                            .suffix(tr!("unit.ticks", " ticks")),
                                     );
                                 });
                                 ui.horizontal(|ui| {
-                                    ui.label("Length");
+                                    ui.label(tr!("inspector.length", "Length"));
                                     ui.add(
                                         egui::DragValue::new(&mut audio.duration)
                                             .range(1..=i32::MAX)
-                                            .suffix(" ticks"),
+                                            .suffix(tr!("unit.ticks", " ticks")),
                                     );
                                 });
                                 let source_length = audio.source_duration_ms;
@@ -1935,17 +2395,20 @@ impl FreeloidApp {
                                         audio.source_offset_ms.clamp(0., source_length);
                                 }
                                 ui.horizontal(|ui| {
-                                    ui.label("Source offset");
+                                    ui.label(tr!("inspector.source_offset", "Source offset"));
                                     ui.add(
                                         egui::DragValue::new(&mut audio.source_offset_ms)
                                             .range(0.0..=source_length)
                                             .speed(1.0)
-                                            .suffix(" ms"),
+                                            .suffix(tr!("unit.ms", " ms")),
                                     );
                                 });
                                 if !source_length_known {
                                     ui.small(
-                                        "Source duration is unknown; trim bounds are not enforced.",
+                                        tr!(
+                                            "inspector.source_unknown",
+                                            "Source duration is unknown; trim bounds are not enforced."
+                                        ),
                                     );
                                 }
                                 let max_trim = if source_length_known {
@@ -1957,32 +2420,32 @@ impl FreeloidApp {
                                     audio.trim_end_ms = audio.trim_end_ms.clamp(0., max_trim);
                                 }
                                 ui.horizontal(|ui| {
-                                    ui.label("Trim from end");
+                                    ui.label(tr!("inspector.trim_end", "Trim from end"));
                                     ui.add(
                                         egui::DragValue::new(&mut audio.trim_end_ms)
                                             .range(0.0..=max_trim)
                                             .speed(1.0)
-                                            .suffix(" ms"),
+                                            .suffix(tr!("unit.ms", " ms")),
                                     );
                                 });
                                 let fade_in_limit = (audio.duration - audio.fade_out - 120).max(0);
                                 audio.fade_in = audio.fade_in.clamp(0, fade_in_limit);
                                 ui.horizontal(|ui| {
-                                    ui.label("Fade in");
+                                    ui.label(tr!("inspector.fade_in", "Fade in"));
                                     ui.add(
                                         egui::DragValue::new(&mut audio.fade_in)
                                             .range(0..=fade_in_limit)
-                                            .suffix(" ticks"),
+                                            .suffix(tr!("unit.ticks", " ticks")),
                                     );
                                 });
                                 let fade_out_limit = (audio.duration - audio.fade_in - 120).max(0);
                                 audio.fade_out = audio.fade_out.clamp(0, fade_out_limit);
                                 ui.horizontal(|ui| {
-                                    ui.label("Fade out");
+                                    ui.label(tr!("inspector.fade_out", "Fade out"));
                                     ui.add(
                                         egui::DragValue::new(&mut audio.fade_out)
                                             .range(0..=fade_out_limit)
-                                            .suffix(" ticks"),
+                                            .suffix(tr!("unit.ticks", " ticks")),
                                     );
                                 });
                             }
@@ -1993,11 +2456,14 @@ impl FreeloidApp {
                                 .flat_map(|part| part.notes.iter_mut())
                                 .find(|note| Some(note.id) == self.selected_note)
                             {
-                                ui.heading("Selected note");
-                                ui.label("Lyric");
+                                ui.heading(tr!("inspector.selected_note", "Selected note"));
+                                ui.label(tr!("inspector.lyric", "Lyric"));
                                 ui.text_edit_singleline(&mut note.lyric);
                                 if track.engine_id == UTAU_ENGINE_ID {
-                                ui.label("Phoneme alias override");
+                                ui.label(tr!(
+                                    "inspector.phoneme_alias_override",
+                                    "Phoneme alias override"
+                                ));
                                 let mut phoneme_alias = note
                                     .phoneme_overrides
                                     .get(&0)
@@ -2014,30 +2480,39 @@ impl FreeloidApp {
                                         .and_then(|id| {
                                             engine::phonemizer_name(&track.engine_id, id)
                                         })
-                                        .unwrap_or_else(|| "Use track phonemizer".into());
+                                        .map(|name| localized_phonemizer_name(&name))
+                                        .unwrap_or_else(|| tr!("inspector.use_track_phonemizer", "Use track phonemizer"));
                                     egui::ComboBox::from_id_salt(("note_phonemizer", note.id))
                                         .selected_text(selected)
                                         .show_ui(ui, |ui| {
                                             ui.selectable_value(
                                                 &mut note.phonemizer,
                                                 None,
-                                                "Use track phonemizer",
+                                                tr!(
+                                                    "inspector.use_track_phonemizer",
+                                                    "Use track phonemizer"
+                                                ),
                                             );
                                             for kind in engine::phonemizers(&track.engine_id) {
                                                 ui.selectable_value(
                                                     &mut note.phonemizer,
                                                     Some(kind.id.to_owned()),
-                                                    kind.name,
+                                                    localized_phonemizer_name(&kind.name),
                                                 );
                                             }
                                         });
                                 }
-                                ui.collapsing("First phoneme attributes", |ui| {
+                                ui.collapsing(
+                                    tr!(
+                                        "inspector.first_phoneme_attributes",
+                                        "First phoneme attributes"
+                                    ),
+                                    |ui| {
                                     for (abbr, label, default, min, max) in [
-                                        ("vel", "Consonant", 100, 0, 200),
-                                        ("vol", "Volume", 100, 0, 200),
-                                        ("alt", "Alternate", 0, 0, 99),
-                                        ("shft", "Tone shift", 0, -48, 48),
+                                        ("vel", tr!("inspector.consonant", "Consonant"), 100, 0, 200),
+                                        ("vol", tr!("inspector.volume_param", "Volume"), 100, 0, 200),
+                                        ("alt", tr!("inspector.alternate", "Alternate"), 0, 0, 99),
+                                        ("shft", tr!("inspector.tone_shift", "Tone shift"), 0, -48, 48),
                                     ] {
                                         let mut value =
                                             note.phoneme_expression(0, abbr).unwrap_or(default);
@@ -2073,8 +2548,7 @@ impl FreeloidApp {
                                         .selected_text(
                                             voice_colors
                                                 .get(selected.max(0) as usize)
-                                                .map(String::as_str)
-                                                .unwrap_or("Default voice"),
+                                                .cloned().unwrap_or_else(|| tr!("inspector.default_voice", "Default voice")),
                                         )
                                         .show_ui(ui, |ui| {
                                             for (index, color) in voice_colors.iter().enumerate() {
@@ -2095,31 +2569,43 @@ impl FreeloidApp {
                                             }
                                         });
                                 }
-                                ui.collapsing("Phoneme timing", |ui| {
+                                ui.collapsing(tr!("inspector.phoneme_timing", "Phoneme timing"), |ui| {
                                     let mut override_ =
                                         note.phoneme_overrides.get(&0).cloned().unwrap_or_default();
                                     let mut changed = false;
                                     let mut offset = override_.offset.unwrap_or(0);
                                     ui.horizontal(|ui| {
-                                        ui.label("Offset");
+                                        ui.label(tr!("inspector.offset", "Offset"));
                                         changed |= ui
-                                            .add(egui::DragValue::new(&mut offset).suffix(" ticks"))
+                                            .add(egui::DragValue::new(&mut offset).suffix(tr!("unit.ticks", " ticks")))
                                             .changed();
                                     });
                                     if changed {
                                         override_.offset = Some(offset);
                                     }
                                     for (label, field) in [
-                                        ("Preutterance", &mut override_.preutter_delta),
-                                        ("Overlap", &mut override_.overlap_delta),
-                                        ("Attack", &mut override_.attack_time_delta),
-                                        ("Release", &mut override_.release_time_delta),
+                                        (
+                                            tr!("inspector.preutterance", "Preutterance"),
+                                            &mut override_.preutter_delta,
+                                        ),
+                                        (
+                                            tr!("inspector.overlap", "Overlap"),
+                                            &mut override_.overlap_delta,
+                                        ),
+                                        (
+                                            tr!("inspector.attack", "Attack"),
+                                            &mut override_.attack_time_delta,
+                                        ),
+                                        (
+                                            tr!("inspector.release", "Release"),
+                                            &mut override_.release_time_delta,
+                                        ),
                                     ] {
                                         let mut value = field.unwrap_or(0.);
                                         ui.horizontal(|ui| {
                                             ui.label(label);
                                             if ui
-                                                .add(egui::DragValue::new(&mut value).suffix(" ms"))
+                                                .add(egui::DragValue::new(&mut value).suffix(tr!("unit.ms", " ms")))
                                                 .changed()
                                             {
                                                 *field = Some(value);
@@ -2143,9 +2629,11 @@ impl FreeloidApp {
                                     .collect();
                                 for phone in additional {
                                     ui.collapsing(
-                                        format!(
-                                            "Phoneme {} · {}",
-                                            phone.phoneme_index, phone.alias
+                                        tr!(
+                                            "inspector.phoneme_heading",
+                                            "Phoneme {index} · {alias}",
+                                            index = phone.phoneme_index,
+                                            alias = phone.alias
                                         ),
                                         |ui| {
                                             let index = phone.phoneme_index;
@@ -2160,7 +2648,7 @@ impl FreeloidApp {
                                                 .clone()
                                                 .unwrap_or_else(|| phone.alias.clone());
                                             ui.horizontal(|ui| {
-                                                ui.label("Alias");
+                                                ui.label(tr!("inspector.alias", "Alias"));
                                                 if ui.text_edit_singleline(&mut alias).changed() {
                                                     override_.phoneme = if alias.trim().is_empty()
                                                         || alias == phone.alias
@@ -2176,11 +2664,11 @@ impl FreeloidApp {
                                                 phone.offset - override_.offset.unwrap_or(0);
                                             let mut offset = phone.offset;
                                             ui.horizontal(|ui| {
-                                                ui.label("Position");
+                                                ui.label(tr!("common.position", "Position"));
                                                 if ui
                                                     .add(
                                                         egui::DragValue::new(&mut offset)
-                                                            .suffix(" ticks"),
+                                                            .suffix(tr!("unit.ticks", " ticks")),
                                                     )
                                                     .changed()
                                                 {
@@ -2188,7 +2676,12 @@ impl FreeloidApp {
                                                     changed = true;
                                                 }
                                             });
-                                            ui.collapsing("Phoneme attributes", |ui| {
+                                            ui.collapsing(
+                                                tr!(
+                                                    "inspector.phoneme_attributes",
+                                                    "Phoneme attributes"
+                                                ),
+                                                |ui| {
                                                 if !voice_colors.is_empty() {
                                                     let selected = note
                                                         .phoneme_expression(index, "clr")
@@ -2201,8 +2694,7 @@ impl FreeloidApp {
                                                     .selected_text(
                                                         voice_colors
                                                             .get(selected.max(0) as usize)
-                                                            .map(String::as_str)
-                                                            .unwrap_or("Default voice"),
+                                                            .cloned().unwrap_or_else(|| tr!("inspector.default_voice", "Default voice")),
                                                     )
                                                     .show_ui(ui, |ui| {
                                                         for (color_index, color) in
@@ -2225,13 +2717,55 @@ impl FreeloidApp {
                                                     });
                                                 }
                                                 for (abbr, label, default, min, max) in [
-                                                    ("vel", "Consonant", 100, 0, 200),
-                                                    ("vol", "Volume", 100, 0, 200),
-                                                    ("atk", "Attack", 100, 0, 200),
-                                                    ("dec", "Decay", 0, 0, 100),
-                                                    ("mod", "Modulation", 0, 0, 100),
-                                                    ("alt", "Alternate", 0, 0, 16),
-                                                    ("shft", "Tone shift", 0, -36, 36),
+                                                    (
+                                                        "vel",
+                                                        tr!("inspector.consonant", "Consonant"),
+                                                        100,
+                                                        0,
+                                                        200,
+                                                    ),
+                                                    (
+                                                        "vol",
+                                                        tr!("inspector.volume_param", "Volume"),
+                                                        100,
+                                                        0,
+                                                        200,
+                                                    ),
+                                                    (
+                                                        "atk",
+                                                        tr!("inspector.attack", "Attack"),
+                                                        100,
+                                                        0,
+                                                        200,
+                                                    ),
+                                                    (
+                                                        "dec",
+                                                        tr!("inspector.decay", "Decay"),
+                                                        0,
+                                                        0,
+                                                        100,
+                                                    ),
+                                                    (
+                                                        "mod",
+                                                        tr!("inspector.modulation", "Modulation"),
+                                                        0,
+                                                        0,
+                                                        100,
+                                                    ),
+                                                    (
+                                                        "alt",
+                                                        tr!("inspector.alternate", "Alternate"),
+                                                        0,
+                                                        0,
+                                                        16,
+                                                    ),
+                                                    (
+                                                        "shft",
+                                                        tr!("inspector.tone_shift", "Tone shift"),
+                                                        0,
+                                                        -36,
+                                                        36,
+                                                    ),
                                                 ] {
                                                     let mut value = note
                                                         .phoneme_expression(index, abbr)
@@ -2255,10 +2789,22 @@ impl FreeloidApp {
                                                 }
                                             });
                                             for (label, field) in [
-                                                ("Preutterance", &mut override_.preutter_delta),
-                                                ("Overlap", &mut override_.overlap_delta),
-                                                ("Attack", &mut override_.attack_time_delta),
-                                                ("Release", &mut override_.release_time_delta),
+                                                (
+                                                    tr!("inspector.preutterance", "Preutterance"),
+                                                    &mut override_.preutter_delta,
+                                                ),
+                                                (
+                                                    tr!("inspector.overlap", "Overlap"),
+                                                    &mut override_.overlap_delta,
+                                                ),
+                                                (
+                                                    tr!("inspector.attack", "Attack"),
+                                                    &mut override_.attack_time_delta,
+                                                ),
+                                                (
+                                                    tr!("inspector.release", "Release"),
+                                                    &mut override_.release_time_delta,
+                                                ),
                                             ] {
                                                 let mut value = field.unwrap_or(0.);
                                                 ui.horizontal(|ui| {
@@ -2266,7 +2812,7 @@ impl FreeloidApp {
                                                     if ui
                                                         .add(
                                                             egui::DragValue::new(&mut value)
-                                                                .suffix(" ms"),
+                                                                .suffix(tr!("unit.ms", " ms")),
                                                         )
                                                         .changed()
                                                     {
@@ -2284,7 +2830,12 @@ impl FreeloidApp {
                                 if let Some(bank) = self.voicebanks.iter().find(|bank| {
                                     track.voicebank_path.as_deref() == bank.root.to_str()
                                 }) {
-                                    ui.menu_button("Browse voicebank aliases…", |ui| {
+                                    ui.menu_button(
+                                        tr!(
+                                            "inspector.browse_aliases",
+                                            "Browse voicebank aliases…"
+                                        ),
+                                        |ui| {
                                         ui.set_max_height(300.0);
                                         ui.text_edit_singleline(&mut self.alias_filter);
                                         let filter = self.alias_filter.to_lowercase();
@@ -2319,37 +2870,38 @@ impl FreeloidApp {
                                 }
                                 }
                                 ui.horizontal(|ui| {
-                                    ui.label("Pitch");
+                                    ui.label(tr!("inspector.pitch", "Pitch"));
                                     ui.add(egui::DragValue::new(&mut note.tone).range(0..=127));
                                 });
                                 ui.horizontal(|ui| {
-                                    ui.label("Start in part");
+                                    ui.label(tr!("inspector.start_in_part", "Start in part"));
                                     ui.add(
                                         egui::DragValue::new(&mut note.position)
                                             .range(i32::MIN..=i32::MAX)
-                                            .suffix(" ticks"),
+                                            .suffix(tr!("unit.ticks", " ticks")),
                                     );
                                 });
                                 ui.horizontal(|ui| {
-                                    ui.label("Length");
+                                    ui.label(tr!("inspector.length", "Length"));
                                     ui.add(
                                         egui::DragValue::new(&mut note.duration)
                                             .range(30..=i32::MAX)
-                                            .suffix(" ticks"),
+                                            .suffix(tr!("unit.ticks", " ticks")),
                                     );
                                 });
                                 ui.horizontal(|ui| {
-                                    ui.label("Fine pitch");
+                                    ui.label(tr!("inspector.fine_pitch", "Fine pitch"));
                                     ui.add(
                                         egui::DragValue::new(&mut note.tuning)
                                             .range(-1200..=1200)
-                                            .suffix(" cents"),
+                                            .suffix(tr!("unit.cents", " cents")),
                                     );
                                 });
                             } else {
-                                ui.label(
-                                    "Select a note to edit its lyric, pitch, position, and length.",
-                                );
+                                ui.label(tr!(
+                                    "inspector.select_note_hint",
+                                    "Select a note to edit its lyric, pitch, position, and length."
+                                ));
                             }
                         }
                     });

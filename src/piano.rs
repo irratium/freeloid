@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 use PianoTool::*;
 use egui::{
     Align2, FontId,
@@ -671,13 +672,14 @@ impl FreeloidApp {
             && let Some(track) = self.project.tracks.get(self.selected_track)
             && matches!(
                 engine::backend(&track.engine_id),
-                Ok(engine::Backend::SynthV | engine::Backend::V6)
+                Ok(engine::Backend::SynthV | engine::Backend::V6 | engine::Backend::V7)
             )
             && let Some(path) = selected_voice_path.as_deref()
         {
             let texture = match engine::backend(&track.engine_id) {
                 Ok(engine::Backend::SynthV) => self.synthv_portrait_texture(ui.ctx(), path),
                 Ok(engine::Backend::V6) => self.v6_portrait_texture(ui.ctx(), path),
+                Ok(engine::Backend::V7) => self.v7_portrait_texture(ui.ctx(), path),
                 _ => None,
             };
             if let Some(texture) = texture {
@@ -994,7 +996,10 @@ impl FreeloidApp {
                 self.keyboard_preview_tone = Some(tone);
                 let sample = self.keyboard_voice_sample(tone);
                 if sample.is_none() && self.keyboard_sample_key().is_some() {
-                    self.status = "Preparing keyboard voice preview…".into();
+                    self.status = tr!(
+                        "piano.preparing_preview",
+                        "Preparing keyboard voice preview…"
+                    );
                 } else if let Err(error) = self.audio.play_keyboard_tone(tone, sample) {
                     self.status = error;
                 }
@@ -1142,14 +1147,15 @@ impl FreeloidApp {
         {
             use PitchPointShape::*;
             if index == 0 {
-                super::accent_checkbox(ui, &mut n.snap_first, "Snap to previous note");
+                let snap_label = tr!("piano.snap_previous_note", "Snap to previous note");
+            super::accent_checkbox(ui, &mut n.snap_first, &snap_label);
             }
             for (shape, label) in [
-                (InOut, "Sine in/out"),
-                (Linear, "Linear"),
-                (In, "Sine in"),
-                (Out, "Sine out"),
-                (Spline, "Spline"),
+                (InOut, tr!("piano.shape_sine_inout", "Sine in/out")),
+                (Linear, tr!("piano.shape_linear", "Linear")),
+                (In, tr!("piano.shape_sine_in", "Sine in")),
+                (Out, tr!("piano.shape_sine_out", "Sine out")),
+                (Spline, tr!("piano.shape_spline", "Spline")),
             ] {
                 if ui
                     .selectable_value(&mut n.pitch_curve[index].shape, shape, label)
@@ -1161,7 +1167,7 @@ impl FreeloidApp {
             if ui
                 .add_enabled(
                     index > 0 && index + 1 < n.pitch_curve.len(),
-                    egui::Button::new("Delete point"),
+                    egui::Button::new(tr!("piano.delete_point", "Delete point")),
                 )
                 .clicked()
             {
@@ -1170,24 +1176,30 @@ impl FreeloidApp {
             }
             return;
         }
-        if ui.button("Copy").clicked() {
+        if ui.button(tr!("common.copy", "Copy")).clicked() {
             self.copy_notes();
             ui.close();
         }
-        if ui.button("Cut").clicked() {
+        if ui.button(tr!("common.cut", "Cut")).clicked() {
             self.copy_notes();
             self.delete_selected_note();
             ui.close();
         }
-        if ui.button("Paste at playhead").clicked() {
+        if ui
+            .button(tr!("piano.paste_playhead", "Paste at playhead"))
+            .clicked()
+        {
             self.paste_notes(self.playhead as i32);
             ui.close();
         }
-        if ui.button("Delete notes").clicked() {
+        if ui
+            .button(tr!("menu.delete_notes", "Delete notes"))
+            .clicked()
+        {
             self.delete_selected_note();
             ui.close();
         }
-        if ui.button("Add note").clicked() {
+        if ui.button(tr!("piano.add_note", "Add note")).clicked() {
             self.add_note();
             ui.close();
         }
@@ -1196,28 +1208,36 @@ impl FreeloidApp {
                 .part_mut()
                 .and_then(|p| p.notes.iter_mut().find(|n| n.id == id))
         {
-            if ui.button("Reset pitch points").clicked() {
+            if ui
+                .button(tr!("piano.reset_pitch_points", "Reset pitch points"))
+                .clicked()
+            {
                 n.pitch_curve = Note::default_pitch();
                 n.snap_first = true;
                 ui.close();
             }
-            ui.menu_button("Vibrato", |ui| {
+            ui.menu_button(tr!("piano.vibrato", "Vibrato"), |ui| {
                 let v = &mut n.vibrato;
-                if ui.button("Standard").clicked() {
+                if ui.button(tr!("piano.vibrato_standard", "Standard")).clicked() {
                     *v = model::Vibrato {
                         length: 75.,
                         ..Default::default()
                     };
                 }
                 for (value, min, max, text) in [
-                    (&mut v.length, 0., 100., "Length %"),
-                    (&mut v.period, 5., 500., "Period ms"),
-                    (&mut v.depth, 5., 200., "Depth ct"),
-                    (&mut v.fade_in, 0., 100., "In %"),
-                    (&mut v.fade_out, 0., 100., "Out %"),
-                    (&mut v.shift, 0., 100., "Shift %"),
-                    (&mut v.drift, -100., 100., "Drift %"),
-                    (&mut v.vol_link, -100., 100., "Volume link %"),
+                    (&mut v.length, 0., 100., tr!("piano.vibrato_length", "Length %")),
+                    (&mut v.period, 5., 500., tr!("piano.vibrato_period", "Period ms")),
+                    (&mut v.depth, 5., 200., tr!("piano.vibrato_depth", "Depth ct")),
+                    (&mut v.fade_in, 0., 100., tr!("piano.vibrato_in", "In %")),
+                    (&mut v.fade_out, 0., 100., tr!("piano.vibrato_out", "Out %")),
+                    (&mut v.shift, 0., 100., tr!("piano.vibrato_shift", "Shift %")),
+                    (&mut v.drift, -100., 100., tr!("piano.vibrato_drift", "Drift %")),
+                    (
+                        &mut v.vol_link,
+                        -100.,
+                        100.,
+                        tr!("piano.vibrato_volume_link", "Volume link %"),
+                    ),
                 ] {
                     ui.add(egui::Slider::new(value, min..=max).text(text));
                 }

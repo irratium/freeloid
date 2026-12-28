@@ -389,6 +389,96 @@ fn prepare_voices_with_selection(
                 }
                 continue;
             }
+            crate::engine::Backend::V7 => {
+                if selection.is_some() {
+                    continue;
+                }
+                let Some(path) = track.voicebank_path.as_deref() else {
+                    continue;
+                };
+                let model_path = PathBuf::from(path);
+                let engine = load_v7_engine(&model_path, v7_track_speaker(track), v7_track_voice_type(track))?;
+                let language = track.engine_settings.v7_language.as_deref();
+                for part in &track.voice_parts {
+                    for range in v7_phrase_ranges(&part.notes, part.position, &axis) {
+                        let phrase_notes = &part.notes[range.clone()];
+                        let prepared = v7_prepare_phrase(
+                            &engine,
+                            phrase_notes,
+                            &part.notes[..range.start],
+                            part.position,
+                            &axis,
+                            language,
+                        )?;
+                        let request = prepared.notes;
+                        let samples = if render_synthv {
+                            engine
+                                .render_phrase_cached(&request)
+                                .map_err(|error| format!("{error:#}"))?
+                                .samples
+                        } else if let Some(samples) = engine
+                            .cached_phrase(&request)
+                            .map_err(|error| format!("{error:#}"))?
+                        {
+                            samples
+                        } else {
+                            continue;
+                        };
+                        let ratio = engine.sample_rate() as f64 / sample_rate as f64;
+                        let start_tick = part.position.saturating_add(phrase_notes[0].position);
+                        let origin = freeloid_engine_v7::phrase_audio_origin(
+                            axis.ms(start_tick as f64),
+                            sample_rate,
+                            engine.sample_rate(),
+                        );
+                        let start_frame = origin.output_start_frame;
+                        let sample_offset = origin.source_offset_frames;
+                        let samples = &samples[sample_offset.min(samples.len())..];
+                        let duration_frames = (samples.len() as f64 / ratio).round() as u64;
+                        let voice_end_frame = start_frame.saturating_add(duration_frames);
+                        if voice_end_frame > start_frame {
+                            end_frame = end_frame.max(voice_end_frame);
+                            let audio = AudioClip {
+                                samples: samples
+                                    .iter()
+                                    .copied()
+                                    .map(|sample| [sample, sample])
+                                    .collect::<Vec<_>>()
+                                    .into(),
+                                sample_rate: engine.sample_rate(),
+                                fade_in_frames: 0,
+                                fade_out_frames: 0,
+                            };
+                            let pan = track.pan.clamp(-1., 1.);
+                            voices.push(Voice {
+                                synthv_phrase_id: Some(phrase_notes[0].id),
+                                start_frame,
+                                end_frame: voice_end_frame,
+                                frequency: 0.,
+                                phase: 0.,
+                                table: None,
+                                sample: None,
+                                audio: Some(audio),
+                                fade_in_frames: 0,
+                                fade_out_frames: 0,
+                                envelope: Vec::new(),
+                                sample_rate_ratio: ratio,
+                                volume: track.volume.max(0.),
+                                left_gain: (1. - pan).min(1.),
+                                right_gain: (1. + pan).min(1.),
+                                pitch_curve: Vec::new(),
+                                dynamics: Vec::new(),
+                                region: 0..0,
+                                note_modulations: Vec::new(),
+                                note_start_offset: 0,
+                                track_mix: track_mix.clone(),
+                            });
+                        }
+                        on_phrase();
+                    }
+                }
+                continue;
+            }
         }
         let bank_result = track.voicebank_path.as_ref().map(|root| {
             let root = PathBuf::from(root);

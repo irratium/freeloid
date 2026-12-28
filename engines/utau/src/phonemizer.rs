@@ -57,7 +57,15 @@ impl Phonemizer {
                 .or_else(|| bank.mapped_oto(text, tone, note.color))
         };
         if self == Self::Default {
-            return mapped(&lyric).map_or(lyric, |oto| oto.alias.clone());
+            let kana = crate::romaji_alias(&lyric);
+            let found = mapped(&lyric)
+                .or_else(|| kana.as_deref().and_then(|kana| mapped(kana)))
+                .or_else(|| mapped(&format!("- {lyric}")))
+                .or_else(|| {
+                    kana.as_deref()
+                        .and_then(|kana| mapped(&format!("- {kana}")))
+                });
+            return found.map_or(lyric, |oto| oto.alias.clone());
         }
         if self == Self::JapanesePresamp {
             return process_presamp(note, &lyric, hint.as_deref(), previous, bank);
@@ -999,11 +1007,10 @@ pub fn process_japanese_cvvc(
     bank: Option<&Voicebank>,
 ) -> Vec<(usize, String, i32)> {
     let (lyric, hint) = split_lyric(note.lyric);
-    let current = normalize_kana(
-        hint.as_deref()
-            .filter(|text| !text.is_empty())
-            .unwrap_or(&lyric),
-    );
+    let current = match hint.as_deref().filter(|text| !text.is_empty()) {
+        Some(hint) => normalize_kana(hint),
+        None => normalize_cvvc_lyric(&lyric),
+    };
     let tone = note.tone.saturating_add(note.tone_shift);
     let mapped = |tests: &[String],
                   test_tone: i32,
@@ -1043,12 +1050,10 @@ pub fn process_japanese_cvvc(
     } else if is_cvvc_vowel_or_consonant(&current) {
         let previous_lyric = previous.unwrap_or_default();
         let (previous_lyric, previous_hint) = split_lyric(previous_lyric);
-        let previous_lyric = normalize_kana(
-            previous_hint
-                .as_deref()
-                .filter(|text| !text.is_empty())
-                .unwrap_or(&previous_lyric),
-        );
+        let previous_lyric = match previous_hint.as_deref().filter(|text| !text.is_empty()) {
+            Some(hint) => normalize_kana(hint),
+            None => normalize_cvvc_lyric(&previous_lyric),
+        };
         previous_lyric
             .chars()
             .last()
@@ -1085,7 +1090,7 @@ pub fn process_japanese_cvvc(
         return result;
     };
     let (next_lyric, next_hint) = split_lyric(next_note.lyric);
-    let next_lyric = normalize_kana(&next_lyric);
+    let next_lyric = normalize_cvvc_lyric(&next_lyric);
     if next_hint.as_deref().is_some_and(|text| !text.is_empty())
         || (next_lyric.chars().count() == 1 && is_cvvc_plain_vowel(&next_lyric))
     {
@@ -1145,6 +1150,11 @@ pub fn process_japanese_cvvc_output(
         .into_iter()
         .map(|(index, phoneme, position)| GeneratedPhoneme::new(index, phoneme, position))
         .collect()
+}
+
+fn normalize_cvvc_lyric(text: &str) -> String {
+    let normalized = normalize_kana(text);
+    crate::romaji_alias(&normalized).unwrap_or(normalized)
 }
 
 fn is_cvvc_plain_vowel(lyric: &str) -> bool {
@@ -1566,6 +1576,60 @@ mod tests {
         assert_eq!(
             Phonemizer::Default.process(note("な [special]"), None, Some(&bank)),
             "な"
+        );
+    }
+
+    #[test]
+    fn default_falls_back_to_romaji_kana_and_context_aliases() {
+        let bank = bank(&["- あ", "- い", "- な", "あ", "a な"]);
+        assert_eq!(
+            Phonemizer::Default.process(note("a"), None, Some(&bank)),
+            "あ"
+        );
+        assert_eq!(
+            Phonemizer::Default.process(note("い"), None, Some(&bank)),
+            "- い"
+        );
+        assert_eq!(
+            Phonemizer::Default.process(note("na"), None, Some(&bank)),
+            "- な"
+        );
+    }
+
+    #[test]
+    fn cvvc_normalizes_romaji_and_builds_context_and_vc_aliases() {
+        let bank = bank(&["- あ", "a い", "か", "a k"]);
+        let first = process_japanese_cvvc(
+            note("a"),
+            PhonemeAttributes::default(),
+            None,
+            Some((note("ka"), 100)),
+            480,
+            |ms| ms.round() as i32,
+            Some(&bank),
+        );
+        assert_eq!(
+            first
+                .iter()
+                .map(|(index, alias, _)| (*index, alias.as_str()))
+                .collect::<Vec<_>>(),
+            [(0, "- あ"), (1, "a k")]
+        );
+        let second = process_japanese_cvvc(
+            note("i"),
+            PhonemeAttributes::default(),
+            Some("a"),
+            None,
+            480,
+            |ms| ms.round() as i32,
+            Some(&bank),
+        );
+        assert_eq!(
+            second
+                .iter()
+                .map(|(_, alias, _)| alias.as_str())
+                .collect::<Vec<_>>(),
+            ["a い"]
         );
     }
 

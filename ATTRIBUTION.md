@@ -5,3 +5,4 @@
 - **UTAU / WORLD** — [OpenUtau](https://github.com/openutau/OpenUtau), [WORLD](https://github.com/mmorise/World). See `engines/utau/LICENSE-OpenUtau.txt`, `engines/utau/LICENSE-WORLD.txt`, and `engines/utau/NOTICE.md`.
 - **Synthesizer V engine** — [OpenSV](https://github.com/MetaMikuAI/OpenSV), [rynthv](https://github.com/cubeww/rynthv). See `engines/synthv/LICENSE-OpenSV.txt`, `engines/synthv/LICENSE-rynthv.txt`, and `engines/synthv/NOTICE.md`.
 - **VOCALOID 6 engine** — [BudweiserLinuxPort](https://github.com/zeniadiemond-coder/BudweiserLinuxPort). See `engines/v6/LICENSE-BudweiserLinuxPort.txt` and `engines/v6/NOTICE.md`.
+- **VOCALOID 7 engine** — Rust derivative/port of the OpenV7 C++ renderer, based on the v6 module layout. See `engines/v7/LICENSE-OpenV7.txt` and `engines/v7/NOTICE.md`.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 
 #[derive(PartialEq, Clone, Copy)]
 pub(super) enum VibControl {
@@ -123,12 +124,20 @@ impl VibDrag {
             }
             Depth => {
                 v.depth = ((g.tone(pos.y) - n.tone as f32 + 2.5) * 50.).clamp(5., 200.);
-                format!("{:.1} ct", v.depth)
+                tr!(
+                    "vibrato.depth_tip",
+                    "{value} ct",
+                    value = format!("{:.1}", v.depth)
+                )
             }
             Period => {
                 v.period =
                     ((g.ms(tick) - g.ms(start)) as f32 / (1. + v.shift / 100.)).clamp(5., 500.);
-                format!("{:.1} ms", v.period)
+                tr!(
+                    "vibrato.period_tip",
+                    "{value} ms",
+                    value = format!("{:.1}", v.period)
+                )
             }
             Shift => {
                 v.shift = (v.shift

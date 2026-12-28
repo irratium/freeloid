@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 
 #[derive(Clone, Copy)]
 pub(super) struct PitchShape {
@@ -160,12 +161,18 @@ impl FreeloidApp {
             Stroke::new(2., Color32::from_rgb(255, 203, 126)),
         ));
         let label = match tool {
-            PitchSineWave => format!(
-                "λ {:.0} ticks   {:.0} ct",
-                v.shape.period, v.shape.amplitude
+            PitchSineWave => tr!(
+                "pitch.sine_tip",
+                "λ {period} ticks   {amplitude} ct",
+                period = format!("{:.0}", v.shape.period),
+                amplitude = format!("{:.0}", v.shape.amplitude)
             ),
-            PitchSCurve => format!("S {:.2}", v.shape.strength),
-            _ => "Line".into(),
+            PitchSCurve => tr!(
+                "pitch.scurve_tip",
+                "S {strength}",
+                strength = format!("{:.2}", v.shape.strength)
+            ),
+            _ => tr!("pitch.line", "Line"),
         };
         value_tip(p, pos, &label);
         self.editor.preview = Some(v);

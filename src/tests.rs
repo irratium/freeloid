@@ -2484,3 +2484,50 @@ fn v6_zip_import_and_export_wav_end_to_end() {
     assert!(peak > 0.001, "exported VOCALOID6 audio is silent");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn singer_picker_window_height_is_fixed() {
+    let mut heights = Vec::new();
+    for bank_count in [0usize, 4] {
+        let mut app = FreeloidApp::default();
+        app.voicebanks_scanned = true;
+        app.synthv_banks_scanned = true;
+        app.v6_banks_scanned = true;
+        app.v7_banks_scanned = true;
+        app.new_track_engine_id = model::SYNTHV_ENGINE_ID.into();
+        app.synthv_banks = (0..bank_count)
+            .map(|i| freeloid_engine_synthv::VoiceBank {
+                root: PathBuf::from(format!("fake-{i}")),
+                voice_path: PathBuf::from(format!("fake-{i}/voice.nofs")),
+                name: format!("Voice {i}"),
+                profile: None,
+                portrait: None,
+            })
+            .collect();
+        app.show_singer_picker = true;
+        let ctx = egui::Context::default();
+        crate::install_fonts(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+        let mut rect = None;
+        for frame_index in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(frame_index as f64 / 60.),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                eframe::App::ui(&mut app, ui, &mut frame);
+            });
+            output.textures_delta.clear();
+            rect = ctx.memory(|m| m.area_rect(egui::Id::unique("select_singer_modal")));
+        }
+        heights.push(rect.expect("singer picker window should be visible").height());
+    }
+    for height in &heights {
+        assert!(
+            (height - 684.).abs() < 0.5,
+            "singer picker height should be fixed at 684, got {heights:?}"
+        );
+    }
+}

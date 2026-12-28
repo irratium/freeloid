@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 use egui::{Align2, FontId, PointerButton, pos2, vec2};
 
 #[derive(Default)]
@@ -439,11 +440,17 @@ impl FreeloidApp {
                         }) {
                             return self.synthv_bank_texture(ui.ctx(), index);
                         }
-                        let index = self.v6_banks.iter().position(|bank| {
+                        if let Some(index) = self.v6_banks.iter().position(|bank| {
+                            bank.voice_path.to_string_lossy() == path
+                                || bank.root.to_string_lossy() == path
+                        }) {
+                            return self.v6_bank_texture(ui.ctx(), index);
+                        }
+                        let index = self.v7_banks.iter().position(|bank| {
                             bank.voice_path.to_string_lossy() == path
                                 || bank.root.to_string_lossy() == path
                         })?;
-                        self.v6_bank_texture(ui.ctx(), index)
+                        self.v7_bank_texture(ui.ctx(), index)
                     });
                 texture.map(|texture| {
                     let theme = self
@@ -457,6 +464,7 @@ impl FreeloidApp {
             self.engine_texture(ui.ctx()),
             self.synthv_texture(ui.ctx()),
             self.vocaloid6_texture(ui.ctx()),
+            self.vocaloid7_texture(ui.ctx()),
         ];
         for (t, track) in self.project.tracks.iter_mut().enumerate() {
             let y = top + t as f32 * h - offset;
@@ -489,6 +497,7 @@ impl FreeloidApp {
                     Ok(engine::Backend::Utau) => engine_logos[0].as_ref(),
                     Ok(engine::Backend::SynthV) => engine_logos[1].as_ref(),
                     Ok(engine::Backend::V6) => engine_logos[2].as_ref(),
+                    Ok(engine::Backend::V7) => engine_logos[3].as_ref(),
                     Err(_) => None,
                 }
             } else {
@@ -607,10 +616,22 @@ impl FreeloidApp {
                         {
                             select = Some((t, 0));
                         }
-                        if ui.selectable_label(track.mute, "M").clicked() {
+                        if ui
+                            .selectable_label(
+                                track.mute,
+                                tr!("arrangement.mute_short", "M"),
+                            )
+                            .clicked()
+                        {
                             mute_change = Some((t, !track.mute));
                         }
-                        if ui.selectable_label(track.solo, "S").clicked() {
+                        if ui
+                            .selectable_label(
+                                track.solo,
+                                tr!("arrangement.solo_short", "S"),
+                            )
+                            .clicked()
+                        {
                             solo_change = Some((t, !track.solo, mods.ctrl || mods.command));
                         }
                     });
@@ -619,7 +640,11 @@ impl FreeloidApp {
                             .add_sized(
                                 [210., 22.],
                                 egui::Button::new(
-                                    track.singer_name.as_deref().unwrap_or("Select singer"),
+                                    track
+                                        .singer_name
+                                        .as_deref()
+                                        .map(str::to_owned)
+                                        .unwrap_or_else(|| tr!("arrangement.select_singer", "Select singer")),
                                 )
                                 .frame(false)
                                 .truncate(),
@@ -630,11 +655,11 @@ impl FreeloidApp {
                             singer_track = Some(t);
                         }
                     } else {
-                        ui.add_sized([210., 22.], egui::Label::new("Audio track").truncate());
+                        ui.add_sized([210., 22.], egui::Label::new(tr!("arrangement.audio_track", "Audio track")).truncate());
                     }
                     if h > 83. && track.audio_parts.is_empty() && track.engine_is_selected() {
                         ui.horizontal(|ui| {
-                            ui.small("Default");
+                            ui.small(tr!("arrangement.default_engine", "Default"));
                             ui.separator();
                             let engine_name = engine::find(&track.engine_id)
                                 .map_or(track.engine_id.as_str(), |item| item.name);
@@ -643,13 +668,13 @@ impl FreeloidApp {
                     }
                     if h >= 64. {
                         ui.horizontal(|ui| {
-                            ui.add_sized([24., 20.], egui::Label::new("VOL"));
+                            ui.add_sized([24., 20.], egui::Label::new(tr!("arrangement.vol", "VOL")));
                             ui.add(
                                 egui::Slider::new(&mut track.volume, 0.0..=2.0)
                                     .show_value(false)
                                     .trailing_fill(false),
                             );
-                            ui.add_sized([24., 20.], egui::Label::new("PAN"));
+                            ui.add_sized([24., 20.], egui::Label::new(tr!("arrangement.pan", "PAN")));
                             ui.add(
                                 egui::Slider::new(&mut track.pan, -1.0..=1.0)
                                     .show_value(false)
@@ -775,14 +800,15 @@ impl FreeloidApp {
                         Color32::from_rgb(48, 107, 116)
                     },
                 );
+                let label = if std::path::Path::new(&part.path).is_file() {
+                    part.name.clone()
+                } else {
+                    tr!("arrangement.audio_missing", "[Missing]")
+                };
                 paint.text(
                     block.min + vec2(5., 3.),
                     Align2::LEFT_TOP,
-                    if std::path::Path::new(&part.path).is_file() {
-                        part.name.as_str()
-                    } else {
-                        "[Missing]"
-                    },
+                    label,
                     FontId::proportional(11.),
                     Color32::WHITE,
                 );
@@ -902,7 +928,7 @@ impl FreeloidApp {
             painter.text(
                 pos2(card.center().x, card.center().y + 17.),
                 Align2::CENTER_CENTER,
-                "New track",
+                &tr!("arrangement.new_track", "New track"),
                 FontId::proportional(14.),
                 Color32::from_gray(180),
             );
@@ -997,7 +1023,11 @@ impl FreeloidApp {
                     let track = &mut self.project.tracks[t];
                     let i = track.voice_parts.len();
                     track.voice_parts.push(VoicePart {
-                        name: format!("Part {}", i + 1),
+                        name: tr!(
+                    "arrangement.part_name",
+                    "Part {number}",
+                    number = i + 1
+                ),
                         position: tick,
                         duration,
                         ..Default::default()
@@ -1057,17 +1087,23 @@ impl FreeloidApp {
                     {
                         ui.text_edit_singleline(&mut part.name);
                     }
-                    if ui.button("Delete audio part").clicked() {
+                    if ui
+                            .button(tr!("arrangement.delete_audio_part", "Delete audio part"))
+                            .clicked()
+                        {
                         self.delete_audio_part();
                         ui.close();
                     }
                 } else if let Some(p) = self.part_mut() {
                     ui.text_edit_singleline(&mut p.name);
-                    if ui.button("Duplicate part").clicked() {
+                    if ui
+                        .button(tr!("arrangement.duplicate_part", "Duplicate part"))
+                        .clicked()
+                    {
                         self.duplicate_part();
                         ui.close();
                     }
-                    if ui.button("Delete part").clicked() {
+                    if ui.button(tr!("arrangement.delete_part", "Delete part")).clicked() {
                         self.delete_part();
                         ui.close();
                     }

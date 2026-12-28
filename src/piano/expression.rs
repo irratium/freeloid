@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 
 pub(super) const PARAMS: [(&str, i32, i32, i32); 10] = [
     ("vel", 0, 200, 100),
@@ -241,7 +242,7 @@ impl FreeloidApp {
                 rect.center(),
                 Align2::CENTER_CENTER,
                 if *name == "vibrato" {
-                    "VIB".into()
+                    tr!("expression.vibrato_abbr", "VIB")
                 } else {
                     name.to_uppercase()
                 },
@@ -264,10 +265,13 @@ impl FreeloidApp {
                 selector.shrink2(vec2(4., 1.)),
                 egui::DragValue::new(&mut self.editor.phoneme_index)
                     .range(0..=maximum_index)
-                    .prefix("Phoneme ")
-                    .suffix(" index"),
+                    .prefix(tr!("expression.phoneme_prefix", "Phoneme "))
+                    .suffix(tr!("expression.phoneme_suffix", " index")),
             );
-            response.on_hover_text("Choose the indexed phoneme expression to edit");
+            response.on_hover_text(tr!(
+                "expression.choose_indexed",
+                "Choose the indexed phoneme expression to edit"
+            ));
             Rect::from_min_max(pos2(r.left(), selector.bottom()), r.max)
         } else {
             r
@@ -305,15 +309,16 @@ impl FreeloidApp {
                 );
                 response.on_hover_text(
                     [
-                        "Select curve range",
-                        "Draw curve",
-                        "Draw line",
-                        "Reset curve",
-                        "Stretch vertically",
-                        "Stretch horizontally",
-                        "Shift vertically",
-                        "Shift horizontally",
-                    ][i],
+                        tr!("expression.curve_select_range", "Select curve range"),
+                        tr!("expression.curve_draw_curve", "Draw curve"),
+                        tr!("expression.curve_draw_line", "Draw line"),
+                        tr!("expression.curve_reset_curve", "Reset curve"),
+                        tr!("expression.curve_stretch_v", "Stretch vertically"),
+                        tr!("expression.curve_stretch_h", "Stretch horizontally"),
+                        tr!("expression.curve_shift_v", "Shift vertically"),
+                        tr!("expression.curve_shift_h", "Shift horizontally"),
+                    ][i]
+                    .clone(),
                 );
             }
         }

@@ -1,3 +1,4 @@
+use crate::tr;
 use crate::model::{
     AudioPart, Note, PhonemeGroup, PitchPointShape, Project, TimeAxis, Track, Vibrato, VoicePart,
 };
@@ -114,25 +115,43 @@ pub fn render_keyboard_reference(
     tone: i32,
 ) -> Result<KeyboardReference, String> {
     let engine = crate::engine::find(&source_track.engine_id)
-        .ok_or_else(|| format!("Voice engine is not installed: {}", source_track.engine_id))?;
+        .ok_or_else(|| tr!(
+            "app.engine_not_installed",
+            "Voice engine is not installed: {engine_id}",
+            engine_id = source_track.engine_id
+        ))?;
     let render = engine
         .keyboard_preview
-        .ok_or_else(|| format!("{} does not support keyboard preview", engine.name))?;
+        .ok_or_else(|| tr!(
+            "audio.preview_unsupported",
+            "{engine} does not support keyboard preview",
+            engine = engine.name
+        ))?;
+    let is_v7 = crate::engine::backend(&source_track.engine_id) == Ok(crate::engine::Backend::V7);
     render(&freeloid_engine_api::KeyboardPreviewRequest {
         voicebank_path: PathBuf::from(
             source_track
                 .voicebank_path
                 .as_deref()
-                .ok_or_else(|| "No voicebank selected".to_owned())?,
+                .ok_or_else(|| tr!("audio.no_voicebank", "No voicebank selected"))?,
         ),
         tone,
-        voice_color: source_track.voice_color.clone(),
+        voice_color: if is_v7 {
+            source_track.engine_settings.v7_voice_type.clone()
+        } else {
+            source_track.voice_color.clone()
+        },
         language: source_track
             .engine_settings
             .synthv_language
             .clone()
-            .or_else(|| source_track.engine_settings.v6_language.clone()),
-        speaker: source_track.engine_settings.v6_speaker.clone(),
+            .or_else(|| source_track.engine_settings.v6_language.clone())
+            .or_else(|| source_track.engine_settings.v7_language.clone()),
+        speaker: if is_v7 {
+            source_track.engine_settings.v7_speaker.clone()
+        } else {
+            source_track.engine_settings.v6_speaker.clone()
+        },
         seed: source_track.engine_settings.synthv_seed,
         pitch_seed: source_track.engine_settings.synthv_pitch_seed,
     })
@@ -210,7 +229,7 @@ pub fn export_wav_with_progress(
     let native_track = project.tracks.iter().find(|track| {
         matches!(
             crate::engine::backend(&track.engine_id),
-            Ok(crate::engine::Backend::SynthV | crate::engine::Backend::V6)
+            Ok(crate::engine::Backend::SynthV | crate::engine::Backend::V6 | crate::engine::Backend::V7)
         ) && track.voicebank_path.is_some()
     });
     let sample_rate = if let Some(track) = synthv_track {
@@ -286,7 +305,10 @@ pub fn export_wav_with_progress(
         end_frame = axis.frame(end_tick, sample_rate);
     }
     if end_frame > sample_rate as u64 * 600 {
-        return Err("WAV export is limited to ten minutes".into());
+        return Err(tr!(
+            "audio.wav_limit",
+            "WAV export is limited to ten minutes"
+        ));
     }
     let spec = hound::WavSpec {
         channels: if float_output { 2 } else { 1 },
@@ -349,6 +371,9 @@ pub fn render_phrase_count(project: &Project) -> usize {
                     }
                     Ok(crate::engine::Backend::V6) => {
                         v6_phrase_ranges(&part.notes, part.position, &axis).len()
+                    }
+                    Ok(crate::engine::Backend::V7) => {
+                        v7_phrase_ranges(&part.notes, part.position, &axis).len()
                     }
                     Ok(crate::engine::Backend::Utau) => {
                         utau_phrase_ranges(&part.notes, part.position, &axis).len()
@@ -603,6 +628,31 @@ fn v6_track_speaker(track: &Track) -> Option<i32> {
         .and_then(|value| value.trim().parse::<i32>().ok())
 }
 
+fn load_v7_engine(
+    path: &Path,
+    speaker: Option<i32>,
+    voice_type: Option<&str>,
+) -> Result<Arc<freeloid_engine_v7::V7Engine>, String> {
+    let options = freeloid_engine_v7::VoiceOptions {
+        voice_type: voice_type.unwrap_or("").to_owned(),
+        speaker,
+        native_language: 0,
+    };
+    freeloid_engine_v7::load_cached_with_options(path, &options).map_err(|error| format!("{error:#}"))
+}
+
+fn v7_track_speaker(track: &Track) -> Option<i32> {
+    track
+        .engine_settings
+        .v7_speaker
+        .as_deref()
+        .and_then(|value| value.trim().parse::<i32>().ok())
+}
+
+fn v7_track_voice_type(track: &Track) -> Option<&str> {
+    track.engine_settings.v7_voice_type.as_deref()
+}
+
 pub fn project_render_signature(project: &Project) -> render_hash::RenderKey {
     render_hash::project_render_key(project)
 }
@@ -766,6 +816,63 @@ fn v6_phrase_ranges(
     freeloid_engine_v6::phrase_ranges(&timing)
 }
 
+fn v7_prepare_phrase(
+    engine: &freeloid_engine_v7::V7Engine,
+    notes: &[Note],
+    preceding_notes: &[Note],
+    part_position: i32,
+    axis: &TimeAxis,
+    selected_language: Option<&str>,
+) -> Result<freeloid_engine_v7::PreparedPhrase, String> {
+    let note_seconds = |tick: i32| axis.ms(part_position.saturating_add(tick) as f64) / 1000.0;
+    let map_notes = |notes: &[Note]| {
+        notes
+            .iter()
+            .enumerate()
+            .map(|(index, note)| {
+                let start_seconds = note_seconds(note.position);
+                let end_seconds = note_seconds(note.end());
+                let silence_before_seconds = index
+                    .checked_sub(1)
+                    .map(|previous| (start_seconds - note_seconds(notes[previous].end())).max(0.0))
+                    .unwrap_or(0.0);
+                freeloid_engine_v7::PhraseNoteInput {
+                    lyric: note.lyric.clone(),
+                    manual_phones: note
+                        .phoneme_overrides
+                        .get(&0)
+                        .and_then(|override_| override_.phoneme.clone())
+                        .or_else(|| note.phoneme.clone()),
+                    start_seconds,
+                    end_seconds,
+                    silence_before_seconds,
+                    pitch: (note.tone + note.tuning / 100).clamp(0, 127),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let inputs = map_notes(notes);
+    let preceding = map_notes(preceding_notes);
+    engine
+        .prepare_phrase_with_language(&inputs, &preceding, selected_language)
+        .map_err(|error| format!("{error:#}"))
+}
+
+fn v7_phrase_ranges(
+    notes: &[Note],
+    part_position: i32,
+    axis: &TimeAxis,
+) -> Vec<std::ops::Range<usize>> {
+    let timing = notes
+        .iter()
+        .map(|note| freeloid_engine_v7::PhraseTiming {
+            start_seconds: axis.ms(part_position.saturating_add(note.position) as f64) / 1000.0,
+            end_seconds: axis.ms(part_position.saturating_add(note.end()) as f64) / 1000.0,
+        })
+        .collect::<Vec<_>>();
+    freeloid_engine_v7::phrase_ranges(&timing)
+}
+
 fn utau_phrase_ranges(
     notes: &[Note],
     part_position: i32,
@@ -867,21 +974,26 @@ fn render_or_get_utau_phrase(
     let track = project
         .tracks
         .get(track_index)
-        .ok_or_else(|| "UTAU phrase track is unavailable".to_owned())?;
+        .ok_or_else(|| tr!("audio.utau_track_unavailable", "UTAU phrase track is unavailable"))?;
     let part = track
         .voice_parts
         .get(part_index)
-        .ok_or_else(|| "UTAU phrase part is unavailable".to_owned())?;
+        .ok_or_else(|| tr!("audio.utau_part_unavailable", "UTAU phrase part is unavailable"))?;
     let notes = part
         .notes
         .get(note_range.clone())
-        .ok_or_else(|| "UTAU phrase note range is out of bounds".to_owned())?;
+        .ok_or_else(|| {
+            tr!(
+                "audio.utau_note_range_unavailable",
+                "UTAU phrase note range is out of bounds"
+            )
+        })?;
     let audible = TrackMix::new(track, project.tracks.iter().any(|candidate| candidate.solo));
     let key = render_hash::utau_phrase_render_key(project, track, part, notes, UTAU_RENDER_RATE);
     let render_lock = {
         let mut cache = utau_phrase_cache()
             .lock()
-            .map_err(|_| "UTAU phrase cache is unavailable".to_owned())?;
+            .map_err(|_| tr!("audio.utau_cache_unavailable", "UTAU phrase cache is unavailable"))?;
         cache.render_locks.retain(|_, lock| lock.strong_count() > 0);
         let lock = cache
             .render_locks
@@ -893,11 +1005,16 @@ fn render_or_get_utau_phrase(
     };
     let _render_guard = render_lock
         .lock()
-        .map_err(|_| "UTAU phrase renderer is unavailable".to_owned())?;
+        .map_err(|_| {
+            tr!(
+                "audio.utau_renderer_unavailable",
+                "UTAU phrase renderer is unavailable"
+            )
+        })?;
     let cached = {
         let mut cache = utau_phrase_cache()
             .lock()
-            .map_err(|_| "UTAU phrase cache is unavailable".to_owned())?;
+            .map_err(|_| tr!("audio.utau_cache_unavailable", "UTAU phrase cache is unavailable"))?;
         let cached = cache.entries.get(&key).cloned();
         if cached.is_some()
             && let Some(index) = cache.order.iter().position(|(entry, _)| *entry == key)
@@ -1058,7 +1175,7 @@ fn native_render_barriers(project: &Project, sample_rate: u32) -> Vec<RenderBarr
         let backend = crate::engine::backend(&track.engine_id);
         if !matches!(
             backend,
-            Ok(crate::engine::Backend::SynthV | crate::engine::Backend::V6)
+            Ok(crate::engine::Backend::SynthV | crate::engine::Backend::V6 | crate::engine::Backend::V7)
         ) || track.voicebank_path.is_none()
         {
             continue;
@@ -1070,6 +1187,9 @@ fn native_render_barriers(project: &Project, sample_rate: u32) -> Vec<RenderBarr
                 }
                 Ok(crate::engine::Backend::V6) => {
                     v6_phrase_ranges(&part.notes, part.position, &axis)
+                }
+                Ok(crate::engine::Backend::V7) => {
+                    v7_phrase_ranges(&part.notes, part.position, &axis)
                 }
                 _ => continue,
             };
@@ -1100,6 +1220,14 @@ fn native_render_barriers(project: &Project, sample_rate: u32) -> Vec<RenderBarr
                         freeloid_engine_v6::phrase_audio_origin(start_ms, sample_rate, sample_rate)
                             .output_start_frame,
                         freeloid_engine_v6::phrase_barrier_end_frame(
+                            axis.frame(end_tick, sample_rate),
+                            sample_rate,
+                        ),
+                    ),
+                    Ok(crate::engine::Backend::V7) => (
+                        freeloid_engine_v7::phrase_audio_origin(start_ms, sample_rate, sample_rate)
+                            .output_start_frame,
+                        freeloid_engine_v7::phrase_barrier_end_frame(
                             axis.frame(end_tick, sample_rate),
                             sample_rate,
                         ),
@@ -1219,7 +1347,12 @@ pub fn render_synthv(
         for worker in workers {
             worker
                 .join()
-                .map_err(|_| "SynthV track renderer panicked".to_owned())??;
+                .map_err(|_| {
+                tr!(
+                    "audio.synthv_track_renderer_panicked",
+                    "SynthV track renderer panicked"
+                )
+            })??;
         }
         Ok(())
     })
@@ -1294,13 +1427,98 @@ pub fn render_v6(
         for worker in workers {
             worker
                 .join()
-                .map_err(|_| "VOCALOID6 track renderer panicked".to_owned())??;
+                .map_err(|_| {
+                tr!(
+                    "audio.v6_track_renderer_panicked",
+                    "VOCALOID6 track renderer panicked"
+                )
+            })??;
         }
         Ok(())
     })
 }
 
-/// Renders all native phrase engines (SynthV and VOCALOID6) concurrently.
+/// Renders each VOCALOID7 track on its own worker and publishes phrases as
+/// soon as they are ready, mirroring the SynthV live phrase path.
+pub fn render_v7(
+    project: &Project,
+    cancelled: &AtomicBool,
+    updates: std::sync::mpsc::Sender<SynthVRenderUpdate>,
+) -> Result<(), String> {
+    let axis = project.axis();
+    std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for (track_index, track) in project.tracks.iter().enumerate() {
+            if crate::engine::backend(&track.engine_id)? != crate::engine::Backend::V7 {
+                continue;
+            }
+            let Some(path) = track.voicebank_path.as_deref() else {
+                continue;
+            };
+            let sender = updates.clone();
+            let axis = axis.clone();
+            workers.push(scope.spawn(move || -> Result<(), String> {
+                let engine = load_v7_engine(Path::new(path), v7_track_speaker(track), v7_track_voice_type(track))?;
+                let language = track.engine_settings.v7_language.as_deref();
+                for part in &track.voice_parts {
+                    for range in v7_phrase_ranges(&part.notes, part.position, &axis) {
+                        if cancelled.load(Ordering::Relaxed) {
+                            return Ok(());
+                        }
+                        let notes = &part.notes[range.clone()];
+                        if notes.is_empty() {
+                            continue;
+                        }
+                        let prepared = v7_prepare_phrase(
+                            &engine,
+                            notes,
+                            &part.notes[..range.start],
+                            part.position,
+                            &axis,
+                            language,
+                        )?;
+                        let request = prepared.notes;
+                        let rendered = engine
+                            .render_live_phrase(&request)
+                            .map_err(|error| format!("{error:#}"))?;
+                        if cancelled.load(Ordering::Relaxed) {
+                            return Ok(());
+                        }
+                        let start_tick = part.position.saturating_add(notes[0].position);
+                        let _ = sender.send(SynthVRenderUpdate::Phrase(SynthVRenderedPhrase {
+                            phrase_id: notes[0].id,
+                            track_index,
+                            start_tick,
+                            sample_rate: rendered.sample_rate,
+                            samples: rendered
+                                .samples
+                                .iter()
+                                .map(|sample| [*sample, *sample])
+                                .collect::<Vec<_>>()
+                                .into(),
+                            volume: track.volume,
+                            pan: track.pan,
+                        }));
+                    }
+                }
+                Ok(())
+            }));
+        }
+        for worker in workers {
+            worker
+                .join()
+                .map_err(|_| {
+                tr!(
+                    "audio.v7_track_renderer_panicked",
+                    "VOCALOID7 track renderer panicked"
+                )
+            })??;
+        }
+        Ok(())
+    })
+}
+
+/// Renders all native phrase engines (SynthV, VOCALOID6 and VOCALOID7) concurrently.
 pub fn render_native_phrases(
     project: &Project,
     cancelled: &AtomicBool,
@@ -1313,24 +1531,55 @@ pub fn render_native_phrases(
         .tracks
         .iter()
         .any(|track| crate::engine::backend(&track.engine_id) == Ok(crate::engine::Backend::V6));
-    match (has_synthv, has_v6) {
-        (true, true) => std::thread::scope(|scope| {
-            let updates_v6 = updates.clone();
-            let synthv_worker = scope.spawn(move || render_synthv(project, cancelled, updates));
-            let v6_worker = scope.spawn(move || render_v6(project, cancelled, updates_v6));
-            let synthv_result = synthv_worker
-                .join()
-                .map_err(|_| "SynthV renderer panicked".to_owned())?;
-            let v6_result = v6_worker
-                .join()
-                .map_err(|_| "VOCALOID6 renderer panicked".to_owned())?;
-            synthv_result?;
-            v6_result
-        }),
-        (true, false) => render_synthv(project, cancelled, updates),
-        (false, true) => render_v6(project, cancelled, updates),
-        (false, false) => Ok(()),
+    let has_v7 = project
+        .tracks
+        .iter()
+        .any(|track| crate::engine::backend(&track.engine_id) == Ok(crate::engine::Backend::V7));
+    if !has_synthv && !has_v6 && !has_v7 {
+        return Ok(());
     }
+    std::thread::scope(|scope| {
+        let updates_synthv = updates.clone();
+        let updates_v6 = updates.clone();
+        let updates_v7 = updates;
+        let synthv_worker = has_synthv
+            .then(|| scope.spawn(move || render_synthv(project, cancelled, updates_synthv)));
+        let v6_worker = has_v6
+            .then(|| scope.spawn(move || render_v6(project, cancelled, updates_v6)));
+        let v7_worker = has_v7
+            .then(|| scope.spawn(move || render_v7(project, cancelled, updates_v7)));
+        if let Some(worker) = synthv_worker {
+            worker
+                .join()
+                .map_err(|_| {
+                tr!(
+                    "audio.synthv_renderer_panicked",
+                    "SynthV renderer panicked"
+                )
+            })??;
+        }
+        if let Some(worker) = v6_worker {
+            worker
+                .join()
+                .map_err(|_| {
+                tr!(
+                    "audio.v6_renderer_panicked",
+                    "VOCALOID6 renderer panicked"
+                )
+            })??;
+        }
+        if let Some(worker) = v7_worker {
+            worker
+                .join()
+                .map_err(|_| {
+                tr!(
+                    "audio.v7_renderer_panicked",
+                    "VOCALOID7 renderer panicked"
+                )
+            })??;
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -1342,10 +1591,18 @@ pub(crate) fn synthv_lyric_phones(
         .iter()
         .find(|set| set.name.to_lowercase().contains("japanese"))
         .or_else(|| (sets.len() == 1).then(|| &sets[0]))
-        .ok_or_else(|| "SynthV voice has no unambiguous Japanese phoneme set".to_owned())?;
+        .ok_or_else(|| {
+            tr!(
+                "audio.synthv_no_japanese_phones",
+                "SynthV voice has no unambiguous Japanese phoneme set"
+            )
+        })?;
     let lyric = lyric.trim();
     if lyric.is_empty() {
-        return Err("SynthV note lyric is empty".into());
+        return Err(tr!(
+            "audio.synthv_empty_lyric",
+            "SynthV note lyric is empty"
+        ));
     }
     let explicit: Vec<String> = lyric.split_whitespace().map(str::to_owned).collect();
     if explicit.len() > 1 {

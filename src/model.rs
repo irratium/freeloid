@@ -1,3 +1,4 @@
+use crate::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -8,6 +9,7 @@ pub const TICKS_PER_QUARTER: i32 = 480;
 pub const UTAU_ENGINE_ID: &str = "utau";
 pub const SYNTHV_ENGINE_ID: &str = "synthv";
 pub const V6_ENGINE_ID: &str = "v6";
+pub const V7_ENGINE_ID: &str = "v7";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExpressionDescriptor {
@@ -84,7 +86,7 @@ fn default_expression_descriptors() -> BTreeMap<String, ExpressionDescriptor> {
     descriptors.insert(
         "eng".into(),
         ExpressionDescriptor {
-            name: "resampler engine".into(),
+            name: tr!("model.resampler_engine", "resampler engine"),
             abbr: "eng".into(),
             type_code: 1,
             min: 0.,
@@ -658,6 +660,12 @@ pub struct EngineSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub v6_speaker: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v7_language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v7_speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v7_voice_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub utau_resampler: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renderer: Option<String>,
@@ -675,6 +683,9 @@ impl Default for EngineSettings {
             synthv_model_identity: None,
             v6_language: None,
             v6_speaker: None,
+            v7_language: None,
+            v7_speaker: None,
+            v7_voice_type: None,
             utau_resampler: None,
             renderer: None,
             expression_graph: None,
@@ -1150,9 +1161,9 @@ fn default_time_signature_denominator() -> u8 {
 }
 fn default_tracks() -> Vec<Track> {
     vec![Track::new(
-        "Track 1".into(),
+        tr!("model.default_track_name", "Track 1"),
         vec![VoicePart {
-            name: "Voice Part 1".into(),
+            name: tr!("model.default_voice_part", "Voice Part 1"),
             position: 0,
             notes: Vec::new(),
             ..Default::default()
@@ -1164,7 +1175,7 @@ impl Default for Project {
     fn default() -> Self {
         Self {
             id: new_id(),
-            name: "Untitled Freeloid Project".into(),
+            name: tr!("model.untitled_project", "Untitled Freeloid Project"),
             bpm: 120.0,
             tempos: Default::default(),
             meters: Default::default(),
@@ -1273,12 +1284,12 @@ impl Project {
     }
     pub fn demo() -> Self {
         let mut project = Self::default();
-        project.name = "Freeloid • First Song".into();
+        project.name = tr!("model.demo_project", "Freeloid • First Song");
         project.tracks = vec![
             Track::new(
-                "Lead Vocal".into(),
+                tr!("model.demo_lead", "Lead Vocal"),
                 vec![VoicePart {
-                    name: "Verse".into(),
+                    name: tr!("model.demo_verse", "Verse"),
                     position: 0,
                     notes: vec![
                         demo_note(0, 60, 480, "a"),
@@ -1294,9 +1305,9 @@ impl Project {
                 }],
             ),
             Track::new(
-                "Harmony".into(),
+                tr!("model.demo_harmony", "Harmony"),
                 vec![VoicePart {
-                    name: "Backing".into(),
+                    name: tr!("model.demo_backing", "Backing"),
                     position: 0,
                     notes: vec![
                         demo_note(0, 67, 960, "a"),
@@ -1308,9 +1319,9 @@ impl Project {
                 }],
             ),
             Track::new(
-                "Bass".into(),
+                tr!("model.demo_bass", "Bass"),
                 vec![VoicePart {
-                    name: "Low line".into(),
+                    name: tr!("model.demo_low_line", "Low line"),
                     position: 0,
                     notes: vec![
                         demo_note(0, 48, 960, "a"),

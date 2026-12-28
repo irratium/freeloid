@@ -1,19 +1,27 @@
 use super::*;
+use crate::{tr, trn};
 
 impl FreeloidApp {
     pub(super) fn total_voicebank_count(&self) -> usize {
-        self.voicebanks.len() + self.synthv_banks.len() + self.v6_banks.len()
+        self.voicebanks.len() + self.synthv_banks.len() + self.v6_banks.len() + self.v7_banks.len()
     }
 
     pub(super) fn update_voicebank_summary_status(&mut self) {
-        if !self.voicebanks_scanned || !self.synthv_banks_scanned || !self.v6_banks_scanned {
+        if !self.voicebanks_scanned || !self.synthv_banks_scanned || !self.v6_banks_scanned || !self.v7_banks_scanned {
             return;
         }
         self.status = self
             .voicebank_scan_warnings
             .first()
             .cloned()
-            .unwrap_or_else(|| format!("{} voicebanks available", self.total_voicebank_count()));
+            .unwrap_or_else(|| {
+                trn!(
+                    "banks.available",
+                    self.total_voicebank_count(),
+                    "{count} voicebank available",
+                    "{count} voicebanks available"
+                )
+            });
     }
 
     pub(super) fn scan_synthv_banks(&mut self) {
@@ -56,7 +64,10 @@ impl FreeloidApp {
             Err(TryRecvError::Disconnected) => {
                 self.synthv_bank_scan = None;
                 self.synthv_banks_scanned = true;
-                self.status = "SynthV voice scan stopped unexpectedly".into();
+                self.status = tr!(
+                    "banks.synthv_scan_stopped",
+                    "SynthV voice scan stopped unexpectedly"
+                );
             }
         }
     }
@@ -101,7 +112,10 @@ impl FreeloidApp {
             Err(TryRecvError::Disconnected) => {
                 self.v6_bank_scan = None;
                 self.v6_banks_scanned = true;
-                self.status = "VOCALOID6 voice scan stopped unexpectedly".into();
+                self.status = tr!(
+                    "banks.v6_scan_stopped",
+                    "VOCALOID6 voice scan stopped unexpectedly"
+                );
             }
         }
     }
@@ -150,11 +164,17 @@ impl FreeloidApp {
 
     pub(super) fn import_v6_voice(&mut self) {
         if self.v6_import.is_some() {
-            self.status = "Wait for the current VOCALOID6 import to finish".into();
+            self.status = tr!(
+                "banks.wait_v6_import",
+                "Wait for the current VOCALOID6 import to finish"
+            );
             return;
         }
         let Some(archive) = rfd::FileDialog::new()
-            .add_filter("VOCALOID6 voicebank ZIP", &["zip"])
+            .add_filter(
+                tr!("dialog.v6_voicebank_zip", "VOCALOID6 voicebank ZIP"),
+                &["zip"],
+            )
             .pick_file()
         else {
             return;
@@ -164,7 +184,10 @@ impl FreeloidApp {
 
     pub(super) fn install_v6_voice(&mut self, archive: PathBuf) {
         if self.v6_import.is_some() {
-            self.status = "Wait for the current VOCALOID6 import to finish".into();
+            self.status = tr!(
+                "banks.wait_v6_import",
+                "Wait for the current VOCALOID6 import to finish"
+            );
             return;
         }
         let root = self.voicebank_dir();
@@ -175,7 +198,10 @@ impl FreeloidApp {
                     .and_then(|installed| {
                         let path = installed.voice.voice_path;
                         let bank = V6Bank::from_voice_path(path.clone()).ok_or_else(|| {
-                            "Installed VOCALOID6 voice model is missing".to_owned()
+                            tr!(
+                                "banks.v6_installed_missing",
+                                "Installed VOCALOID6 voice model is missing"
+                            )
                         })?;
                         save_cropped_bank_portrait(
                             &bank.root,
@@ -189,7 +215,10 @@ impl FreeloidApp {
         self.v6_import_started = Some(Instant::now());
         self.v6_import_result = None;
         self.v6_import_progress = 0.;
-        self.status = "Unpacking and checking VOCALOID6 voice…".into();
+        self.status = tr!(
+                "banks.unpacking_v6",
+                "Unpacking and checking VOCALOID6 voice…"
+            );
     }
 
     pub(super) fn poll_v6_import(&mut self, ctx: &egui::Context) {
@@ -218,7 +247,10 @@ impl FreeloidApp {
                 let bank = V6Bank::from_voice_path(path.clone());
                 let name = bank
                     .as_ref()
-                    .map_or_else(|| "VOCALOID6 voice".into(), |bank| bank.name.clone());
+                    .map_or_else(
+                        || tr!("banks.v6_voice_fallback", "VOCALOID6 voice"),
+                        |bank| bank.name.clone(),
+                    );
                 if let Some(bank) = bank {
                     self.v6_banks
                         .retain(|item| item.voice_path != bank.voice_path);
@@ -232,9 +264,227 @@ impl FreeloidApp {
                 }
                 self.show_or_defer_singer_picker(model::V6_ENGINE_ID);
                 self.status =
-                    format!("VOCALOID6 voice installed: {name}. Select it in the voice list.");
+                    tr!(
+                        "banks.v6_voice_installed",
+                        "VOCALOID6 voice installed: {name}. Select it in the voice list.",
+                        name = name
+                    );
             }
-            Err(error) => self.status = format!("Could not import VOCALOID6 voice: {error}"),
+            Err(error) => {
+                    self.status = tr!(
+                        "banks.v6_import_failed",
+                        "Could not import VOCALOID6 voice: {error}",
+                        error = error
+                    )
+                }
+        }
+    }
+
+    pub(super) fn scan_v7_banks(&mut self) {
+        if self.v7_banks_scanned || self.v7_bank_scan.is_some() {
+            return;
+        }
+        let root = self.voicebank_dir();
+        let (sender, receiver) = mpsc::channel::<Vec<V7Bank>>();
+        crate::platform::spawn_worker("voicebank-worker", move || {
+            let scan = engine::scan_voice_choices(model::V7_ENGINE_ID, &root, &mut |_| {});
+            let banks = scan
+                .map(|scan| {
+                    scan.voices
+                        .into_iter()
+                        .filter_map(|choice| V7Bank::from_voice_path(choice.voice_path))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let _ = sender.send(banks);
+        });
+        self.v7_bank_scan = Some(receiver);
+    }
+
+    pub(super) fn poll_v7_banks(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.v7_bank_scan.as_ref() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(banks) => {
+                self.v7_bank_scan = None;
+                self.v7_banks = banks;
+                self.v7_banks_scanned = true;
+                self.resolve_project_v7();
+                self.update_voicebank_summary_status();
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.v7_bank_scan = None;
+                self.v7_banks_scanned = true;
+                self.status = tr!(
+                    "banks.v7_scan_stopped",
+                    "VOCALOID7 voice scan stopped unexpectedly"
+                );
+            }
+        }
+    }
+
+    pub(super) fn resolve_project_v7(&mut self) {
+        for track in &mut self.project.tracks {
+            if engine::backend(&track.engine_id) != Ok(engine::Backend::V7) {
+                continue;
+            }
+            let resolved = track
+                .voicebank_name
+                .as_deref()
+                .or(track.singer_name.as_deref())
+                .or(track.singer_id.as_deref())
+                .and_then(|name| {
+                    self.v7_banks.iter().find(|bank| {
+                        freeloid_engine_v7::voice_name_matches(&bank.name, &bank.root, name)
+                    })
+                })
+                .or_else(|| {
+                    track.singer_id.as_deref().and_then(|id| {
+                        self.v7_banks.iter().find(|bank| {
+                            freeloid_engine_v7::voice_path_matches(&bank.root, &bank.voice_path, id)
+                        })
+                    })
+                })
+                .or_else(|| {
+                    track.voicebank_path.as_deref().and_then(|path| {
+                        self.v7_banks.iter().find(|bank| {
+                            freeloid_engine_v7::voice_path_matches(
+                                &bank.root,
+                                &bank.voice_path,
+                                path,
+                            )
+                        })
+                    })
+                });
+            if let Some(bank) = resolved {
+                track.voicebank_path = Some(bank.voice_path.to_string_lossy().into_owned());
+                track.singer_id = Some(bank.name.clone());
+                track.singer_name = Some(bank.name.clone());
+                track.voicebank_name = Some(bank.name.clone());
+            }
+        }
+    }
+
+    pub(super) fn import_v7_voice(&mut self) {
+        if self.v7_import.is_some() {
+            self.status = tr!(
+                "banks.wait_v7_import",
+                "Wait for the current VOCALOID7 import to finish"
+            );
+            return;
+        }
+        let Some(archive) = rfd::FileDialog::new()
+            .add_filter(
+                tr!("dialog.v7_voicebank_zip", "VOCALOID7 voicebank ZIP"),
+                &["zip"],
+            )
+            .pick_file()
+        else {
+            return;
+        };
+        self.install_v7_voice(archive);
+    }
+
+    pub(super) fn install_v7_voice(&mut self, archive: PathBuf) {
+        if self.v7_import.is_some() {
+            self.status = tr!(
+                "banks.wait_v7_import",
+                "Wait for the current VOCALOID7 import to finish"
+            );
+            return;
+        }
+        let root = self.voicebank_dir();
+        let (sender, receiver) = mpsc::channel();
+        crate::platform::spawn_worker("voicebank-worker", move || {
+            let result =
+                engine::install_voice_choice(model::V7_ENGINE_ID, &archive, &root, &mut |_| {})
+                    .and_then(|installed| {
+                        let path = installed.voice.voice_path;
+                        let bank = V7Bank::from_voice_path(path.clone()).ok_or_else(|| {
+                            tr!(
+                                "banks.v7_installed_missing",
+                                "Installed VOCALOID7 voice model is missing"
+                            )
+                        })?;
+                        save_cropped_bank_portrait(
+                            &bank.root,
+                            bank.portrait.as_deref().or(bank.profile.as_deref()),
+                        )?;
+                        Ok(path)
+                    });
+            let _ = sender.send(V7ImportMessage::Finished(result));
+        });
+        self.v7_import = Some(receiver);
+        self.v7_import_started = Some(Instant::now());
+        self.v7_import_result = None;
+        self.v7_import_progress = 0.;
+        self.status = tr!(
+                "banks.unpacking_v7",
+                "Unpacking and checking VOCALOID7 voice…"
+            );
+    }
+
+    pub(super) fn poll_v7_import(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.v7_import.as_ref() else {
+            return;
+        };
+        if let Ok(V7ImportMessage::Finished(result)) = receiver.try_recv() {
+            self.v7_import_result = Some(result);
+        }
+        let elapsed = self
+            .v7_import_started
+            .map_or(Duration::ZERO, |started| started.elapsed());
+        self.v7_import_progress = (elapsed.as_secs_f32() / 1.0).min(0.9);
+        if elapsed < Duration::from_secs(1) || self.v7_import_result.is_none() {
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return;
+        }
+        self.v7_import_progress = 1.;
+        self.v7_import = None;
+        self.v7_import_started = None;
+        let Some(result) = self.v7_import_result.take() else {
+            return;
+        };
+        match result {
+            Ok(path) => {
+                let bank = V7Bank::from_voice_path(path.clone());
+                let name = bank
+                    .as_ref()
+                    .map_or_else(
+                        || tr!("banks.v7_voice_fallback", "VOCALOID7 voice"),
+                        |bank| bank.name.clone(),
+                    );
+                if let Some(bank) = bank {
+                    self.v7_banks
+                        .retain(|item| item.voice_path != bank.voice_path);
+                    self.v7_banks.push(bank);
+                    let scanned = freeloid_engine_v7::scan_voice_banks(&self.voicebank_dir());
+                    if !scanned.is_empty() {
+                        self.v7_banks = scanned;
+                    }
+                    sort_v7_banks(&mut self.v7_banks);
+                    self.v7_banks_scanned = true;
+                }
+                self.show_or_defer_singer_picker(model::V7_ENGINE_ID);
+                self.status =
+                    tr!(
+                        "banks.v7_voice_installed",
+                        "VOCALOID7 voice installed: {name}. Select it in the voice list.",
+                        name = name
+                    );
+            }
+            Err(error) => {
+                    self.status = tr!(
+                        "banks.v7_import_failed",
+                        "Could not import VOCALOID7 voice: {error}",
+                        error = error
+                    )
+                }
         }
     }
 
@@ -286,11 +536,14 @@ impl FreeloidApp {
 
     pub(super) fn import_synthv_voice(&mut self) {
         if self.synthv_import.is_some() {
-            self.status = "Wait for the current SynthV import to finish".into();
+            self.status = tr!(
+                "banks.wait_synthv_import",
+                "Wait for the current SynthV import to finish"
+            );
             return;
         }
         let Some(archive) = rfd::FileDialog::new()
-            .add_filter("SynthV voice", &["svpk"])
+            .add_filter(tr!("dialog.synthv_voice", "SynthV voice"), &["svpk"])
             .pick_file()
         else {
             return;
@@ -300,7 +553,10 @@ impl FreeloidApp {
 
     pub(super) fn install_synthv_voice(&mut self, archive: PathBuf) {
         if self.synthv_import.is_some() {
-            self.status = "Wait for the current SynthV import to finish".into();
+            self.status = tr!(
+                "banks.wait_synthv_import",
+                "Wait for the current SynthV import to finish"
+            );
             return;
         }
         let root = self.voicebank_dir();
@@ -310,8 +566,12 @@ impl FreeloidApp {
                 engine::install_voice_choice(model::SYNTHV_ENGINE_ID, &archive, &root, &mut |_| {})
                     .and_then(|installed| {
                         let path = installed.voice.voice_path;
-                        let bank = SynthVBank::from_voice_path(path.clone())
-                            .ok_or_else(|| "Installed SynthV voice model is missing".to_owned())?;
+                        let bank = SynthVBank::from_voice_path(path.clone()).ok_or_else(|| {
+                            tr!(
+                                "banks.synthv_installed_missing",
+                                "Installed SynthV voice model is missing"
+                            )
+                        })?;
                         save_cropped_bank_portrait(
                             &bank.root,
                             bank.portrait.as_deref().or(bank.profile.as_deref()),
@@ -324,7 +584,10 @@ impl FreeloidApp {
         self.synthv_import_started = Some(Instant::now());
         self.synthv_import_result = None;
         self.synthv_import_progress = 0.;
-        self.status = "Unpacking and checking SynthV voice…".into();
+        self.status = tr!(
+                "banks.unpacking_synthv",
+                "Unpacking and checking SynthV voice…"
+            );
     }
 
     pub(super) fn poll_synthv_import(&mut self, ctx: &egui::Context) {
@@ -353,7 +616,10 @@ impl FreeloidApp {
                 let bank = SynthVBank::from_voice_path(path.clone());
                 let name = bank
                     .as_ref()
-                    .map_or_else(|| "SynthV voice".into(), |bank| bank.name.clone());
+                    .map_or_else(
+                        || tr!("banks.synthv_voice_fallback", "SynthV voice"),
+                        |bank| bank.name.clone(),
+                    );
                 if let Some(bank) = bank {
                     self.synthv_banks
                         .retain(|item| item.voice_path != bank.voice_path);
@@ -363,9 +629,19 @@ impl FreeloidApp {
                 }
                 self.show_or_defer_singer_picker(model::SYNTHV_ENGINE_ID);
                 self.status =
-                    format!("SynthV voice installed: {name}. Select it in the voice list.");
+                    tr!(
+                        "banks.synthv_voice_installed",
+                        "SynthV voice installed: {name}. Select it in the voice list.",
+                        name = name
+                    );
             }
-            Err(error) => self.status = format!("Could not import SynthV voice: {error}"),
+            Err(error) => {
+                    self.status = tr!(
+                        "banks.synthv_import_failed",
+                        "Could not import SynthV voice: {error}",
+                        error = error
+                    )
+                }
         }
     }
 
@@ -402,14 +678,18 @@ impl FreeloidApp {
                             self.synthv_render = None;
                             self.audio.release_render_barriers();
                             if !self.playing {
-                                self.status = "Voice rendering complete".into();
+                                self.status = tr!("render.complete", "Voice rendering complete");
                             }
                         }
                         Err(error) => {
                             self.audio.stop();
                             self.playing = false;
                             self.synthv_render = None;
-                            self.status = format!("Voice render failed: {error}");
+                            self.status = tr!(
+                                "render.failed",
+                                "Voice render failed: {error}",
+                                error = error
+                            );
                         }
                     }
                     return;
@@ -424,7 +704,10 @@ impl FreeloidApp {
                     self.synthv_render_cancel = None;
                     self.audio.stop();
                     self.playing = false;
-                    self.status = "Voice render worker stopped unexpectedly".into();
+                    self.status = tr!(
+                        "render.worker_stopped",
+                        "Voice render worker stopped unexpectedly"
+                    );
                     return;
                 }
             }
@@ -445,7 +728,11 @@ impl FreeloidApp {
             Ok((path, Err(error))) => {
                 self.voice_settings
                     .insert(path, freeloid_engine_api::EngineVoiceSettings::default());
-                self.status = format!("Could not inspect voice settings: {error}");
+                self.status = tr!(
+                    "voice_settings.inspect_failed",
+                    "Could not inspect voice settings: {error}",
+                    error = error
+                );
                 ctx.request_repaint();
             }
             Err(TryRecvError::Empty) => {
@@ -453,7 +740,10 @@ impl FreeloidApp {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
             Err(TryRecvError::Disconnected) => {
-                self.status = "Voice settings scan stopped unexpectedly".into();
+                self.status = tr!(
+                    "voice_settings.scan_stopped",
+                    "Voice settings scan stopped unexpectedly"
+                );
             }
         }
     }
@@ -483,17 +773,28 @@ impl FreeloidApp {
             }
             Ok(BounceUpdate::Finished(Ok(path))) => {
                 self.bounce_progress = 1.;
-                self.status = format!("WAV exported to {}", path.display());
+                self.status = tr!(
+                    "bounce.wav_exported",
+                    "WAV exported to {path}",
+                    path = path.display()
+                );
             }
             Ok(BounceUpdate::Finished(Err(error))) => {
-                self.status = format!("WAV export failed: {error}");
+                self.status = tr!(
+                    "bounce.wav_failed",
+                    "WAV export failed: {error}",
+                    error = error
+                );
             }
             Err(TryRecvError::Empty) => {
                 self.bounce_export = Some(receiver);
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
             Err(TryRecvError::Disconnected) => {
-                self.status = "Bounce worker stopped unexpectedly".into();
+                self.status = tr!(
+                    "bounce.worker_stopped",
+                    "Bounce worker stopped unexpectedly"
+                );
             }
         }
     }
@@ -532,7 +833,10 @@ impl FreeloidApp {
             let _ = sender.send(VoicebankImportMessage::Scanned(banks, warnings));
         });
         self.voicebank_import = Some(receiver);
-        self.voicebank_import_progress = (0., "Scanning voicebanks".into());
+        self.voicebank_import_progress = (
+            0.,
+            tr!("banks.scanning", "Scanning voicebanks"),
+        );
     }
 
     pub(super) fn resolve_project_singers(&mut self) {
@@ -579,7 +883,7 @@ impl FreeloidApp {
 
     pub(super) fn import_voicebank_zip(&mut self) {
         let Some(archive) = rfd::FileDialog::new()
-            .add_filter("Voicebank ZIP", &["zip"])
+            .add_filter(tr!("dialog.voicebank_zip", "Voicebank ZIP"), &["zip"])
             .pick_file()
         else {
             return;
@@ -632,8 +936,11 @@ impl FreeloidApp {
         self.voicebank_import = Some(receiver);
         self.voicebank_install_started = Some(Instant::now());
         self.voicebank_install_result = None;
-        self.voicebank_import_progress = (0., "Starting voicebank import".into());
-        self.status = "Importing voicebank…".into();
+        self.voicebank_import_progress = (
+            0.,
+            tr!("banks.starting_import", "Starting voicebank import"),
+        );
+        self.status = tr!("banks.importing", "Importing voicebank…");
     }
 
     pub(super) fn poll_voicebank_import(&mut self, ctx: &egui::Context) {
@@ -645,7 +952,7 @@ impl FreeloidApp {
                 self.voicebank_install_result = Some(result);
                 self.voicebank_import_progress = (
                     (elapsed.as_secs_f32()).min(0.95),
-                    "Finishing installation".into(),
+                    tr!("banks.finishing_install", "Finishing installation"),
                 );
                 ctx.request_repaint_after(Duration::from_millis(25));
                 return;
@@ -671,7 +978,13 @@ impl FreeloidApp {
                         if total == 0 {
                             stage.to_owned()
                         } else {
-                            format!("{stage}: {completed}/{total}")
+                            tr!(
+                                "banks.progress_stage",
+                                "{stage}: {completed}/{total}",
+                                stage = stage,
+                                completed = completed,
+                                total = total
+                            )
                         },
                     );
                 }
@@ -684,7 +997,7 @@ impl FreeloidApp {
                         if elapsed < Duration::from_secs(1) {
                             self.voicebank_import_progress = (
                                 elapsed.as_secs_f32().min(0.95),
-                                "Finishing installation".into(),
+                                tr!("banks.finishing_install", "Finishing installation"),
                             );
                             ctx.request_repaint_after(Duration::from_millis(25));
                             return;
@@ -730,10 +1043,11 @@ impl FreeloidApp {
                                 .iter()
                                 .position(|bank| bank.root == bank_root)
                                 .unwrap_or(0);
-                            self.status = format!(
-                                "Loaded {} • {} usable aliases. Select it in the voice list",
-                                self.voicebanks[index].info.display_name(),
-                                self.voicebanks[index].info.sample_count
+                            self.status = tr!(
+                                "banks.loaded_summary",
+                                "Loaded {name} • {aliases} usable aliases. Select it in the voice list",
+                                name = self.voicebanks[index].info.display_name(),
+                                aliases = self.voicebanks[index].info.sample_count
                             );
                             if self.project.id == project {
                                 if let Some(track_index) = target.and_then(|target| {
@@ -748,7 +1062,11 @@ impl FreeloidApp {
                             }
                         }
                         Err(error) => {
-                            self.status = format!("Could not load voicebank folder: {error}")
+                            self.status = tr!(
+                            "banks.load_folder_failed",
+                            "Could not load voicebank folder: {error}",
+                            error = error
+                        )
                         }
                     }
                     return;
@@ -759,7 +1077,10 @@ impl FreeloidApp {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.voicebank_import = None;
-                    self.status = "Voicebank import worker stopped unexpectedly".into();
+                    self.status = tr!(
+                        "banks.import_worker_stopped",
+                        "Voicebank import worker stopped unexpectedly"
+                    );
                     return;
                 }
             }
@@ -789,14 +1110,33 @@ impl FreeloidApp {
                     .sort_by_key(|bank| bank_install_time(&bank.root));
                 self.show_or_defer_singer_picker(UTAU_ENGINE_ID);
                 self.status = if sample_count == 0 {
-                    format!("Imported {name}, but no usable oto.ini aliases were found")
+                    tr!(
+                        "banks.imported_no_aliases",
+                        "Imported {name}, but no usable oto.ini aliases were found",
+                        name = name
+                    )
                 } else if already_installed {
-                    format!("{name} is installed. Select it in the voice list")
+                    tr!(
+                        "banks.installed_select",
+                        "{name} is installed. Select it in the voice list",
+                        name = name
+                    )
                 } else {
-                    format!("Imported {name} • {sample_count} usable voice samples")
+                    tr!(
+                        "banks.imported_samples",
+                        "Imported {name} • {count} usable voice samples",
+                        name = name,
+                        count = sample_count
+                    )
                 };
             }
-            Err(error) => self.status = format!("Voicebank import failed: {error}"),
+            Err(error) => {
+                self.status = tr!(
+                    "banks.import_failed",
+                    "Voicebank import failed: {error}",
+                    error = error
+                )
+            }
         }
     }
 
@@ -814,7 +1154,10 @@ impl FreeloidApp {
 
     pub(super) fn delete_voicebank_folder(&mut self, folder: PathBuf) {
         if self.voicebank_delete.is_some() {
-            self.status = "Wait for the current voicebank deletion to finish".into();
+            self.status = tr!(
+                "banks.wait_delete",
+                "Wait for the current voicebank deletion to finish"
+            );
             return;
         }
         let (sender, receiver) = mpsc::channel();
@@ -824,7 +1167,11 @@ impl FreeloidApp {
             let _ = sender.send((worker_folder, result));
         });
         self.voicebank_delete = Some(receiver);
-        self.status = format!("Deleting voicebank folder {}…", folder.display());
+        self.status = tr!(
+            "banks.deleting_folder",
+            "Deleting voicebank folder {folder}…",
+            folder = folder.display()
+        );
     }
 
     pub(super) fn poll_voicebank_delete(&mut self) {
@@ -856,23 +1203,38 @@ impl FreeloidApp {
                 }
                 self.selected_voicebank = None;
                 self.voice_catalog.refresh_installed_state();
-                self.status = format!("Deleted voicebank folder {}", folder.display());
+                self.status = tr!(
+                    "banks.deleted_folder",
+                    "Deleted voicebank folder {folder}",
+                    folder = folder.display()
+                );
             }
             Ok((folder, Err(error))) => {
                 self.voicebank_delete = None;
-                self.status = format!("Could not delete {}: {error}", folder.display());
+                self.status = tr!(
+                    "banks.delete_failed",
+                    "Could not delete {folder}: {error}",
+                    folder = folder.display(),
+                    error = error
+                );
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
                 self.voicebank_delete = None;
-                self.status = "Voicebank deletion worker stopped unexpectedly".into();
+                self.status = tr!(
+                    "banks.delete_worker_stopped",
+                    "Voicebank deletion worker stopped unexpectedly"
+                );
             }
         }
     }
 
     pub(super) fn load_voicebank_folder(&mut self, folder: &std::path::Path) {
         if self.voicebank_import.is_some() {
-            self.status = "Wait for the current voicebank task to finish".into();
+            self.status = tr!(
+                "banks.wait_task",
+                "Wait for the current voicebank task to finish"
+            );
             return;
         }
         let folder = folder.to_path_buf();
@@ -889,6 +1251,9 @@ impl FreeloidApp {
             let _ = sender.send(VoicebankImportMessage::Loaded(result, project, target));
         });
         self.voicebank_import = Some(receiver);
-        self.voicebank_import_progress = (0., "Indexing voicebank folder".into());
+        self.voicebank_import_progress = (
+            0.,
+            tr!("banks.indexing_folder", "Indexing voicebank folder"),
+        );
     }
 }

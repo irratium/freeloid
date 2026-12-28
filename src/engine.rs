@@ -1,4 +1,5 @@
-use crate::model::{SYNTHV_ENGINE_ID, Track, UTAU_ENGINE_ID, V6_ENGINE_ID};
+use crate::model::{SYNTHV_ENGINE_ID, Track, UTAU_ENGINE_ID, V6_ENGINE_ID, V7_ENGINE_ID};
+use crate::tr;
 use freeloid_engine_api::{
     EngineSetting, EngineSettingValue, EngineSettingsContext, EngineVoiceSettings,
 };
@@ -26,6 +27,7 @@ pub enum Backend {
     Utau,
     SynthV,
     V6,
+    V7,
 }
 
 pub struct PhonemizerDescriptor {
@@ -217,6 +219,50 @@ pub const ENGINES: &[EngineDescriptor] = &[
             }]
         },
     },
+    EngineDescriptor {
+        id: V7_ENGINE_ID,
+        name: "VOCALOID7",
+        backend: Backend::V7,
+        capabilities: EngineCapabilities {
+            keyboard_preview_requires_scanned_voicebank: false,
+        },
+        keyboard_preview: Some(freeloid_engine_v7::render_keyboard_preview),
+        preview_lyric_is_english: None,
+        assign_voice: |track, assignment| {
+            track.voicebank_path = Some(assignment.path.to_owned());
+            track.voicebank_name = Some(assignment.name.to_owned());
+            track.singer_name = Some(assignment.name.to_owned());
+            track.singer_id = Some(assignment.name.to_owned());
+            track.voice_color = None;
+            track.engine_settings.v7_language = None;
+            track.engine_settings.v7_speaker = None;
+            track.engine_settings.v7_voice_type = None;
+        },
+        clear_voice: |track| {
+            track.voicebank_path = None;
+            track.voicebank_name = None;
+            track.singer_id = None;
+            track.singer_name = None;
+            track.voice_color = None;
+            track.engine_settings.v7_language = None;
+            track.engine_settings.v7_speaker = None;
+            track.engine_settings.v7_voice_type = None;
+        },
+        describe_settings: describe_v7_settings,
+        apply_setting: apply_v7_setting,
+        replace_unassigned_track: crate::is_unassigned_voice_track,
+        voice_provider: freeloid_engine_api::VoiceProvider {
+            scan: freeloid_engine_v7::scan_voice_choices,
+            install: freeloid_engine_v7::install_voice_choice,
+        },
+        voice_settings: Some(v7_voice_settings_adapter),
+        phonemizers: || {
+            vec![PhonemizerDescriptor {
+                id: "v7-lyrics",
+                name: "VOCALOID7 lyrics",
+            }]
+        },
+    },
 ];
 
 fn synthv_track_settings(track: &Track) -> freeloid_engine_synthv::TrackSettings {
@@ -295,6 +341,41 @@ fn apply_v6_setting(track: &mut Track, id: &str, value: EngineSettingValue) -> b
     true
 }
 
+fn v7_voice_settings_adapter(path: &std::path::Path) -> Result<EngineVoiceSettings, String> {
+    freeloid_engine_v7::voice_settings(path).map_err(|error| format!("{error:#}"))
+}
+
+fn v7_track_settings(track: &Track) -> freeloid_engine_v7::TrackSettings {
+    freeloid_engine_v7::TrackSettings {
+        language: track.engine_settings.v7_language.clone(),
+        speaker: track
+            .engine_settings
+            .v7_speaker
+            .as_deref()
+            .and_then(|value| value.trim().parse::<i32>().ok()),
+        voice_type: track.engine_settings.v7_voice_type.clone(),
+    }
+}
+
+fn write_v7_track_settings(track: &mut Track, settings: freeloid_engine_v7::TrackSettings) {
+    track.engine_settings.v7_language = settings.language;
+    track.engine_settings.v7_speaker = settings.speaker.map(|row| row.to_string());
+    track.engine_settings.v7_voice_type = settings.voice_type;
+}
+
+fn describe_v7_settings(track: &Track, context: &EngineSettingsContext) -> Vec<EngineSetting> {
+    freeloid_engine_v7::describe_track_settings(&v7_track_settings(track), context)
+}
+
+fn apply_v7_setting(track: &mut Track, id: &str, value: EngineSettingValue) -> bool {
+    let mut settings = v7_track_settings(track);
+    if !freeloid_engine_v7::apply_track_setting(&mut settings, id, value) {
+        return false;
+    }
+    write_v7_track_settings(track, settings);
+    true
+}
+
 pub fn find(id: &str) -> Option<&'static EngineDescriptor> {
     ENGINES.iter().find(|engine| engine.id == id)
 }
@@ -302,7 +383,11 @@ pub fn find(id: &str) -> Option<&'static EngineDescriptor> {
 pub fn backend(id: &str) -> Result<Backend, String> {
     find(id)
         .map(|engine| engine.backend)
-        .ok_or_else(|| format!("Voice engine is not installed: {id}"))
+        .ok_or_else(|| tr!(
+            "app.engine_not_installed",
+            "Voice engine is not installed: {id}",
+            id = id
+        ))
 }
 
 pub fn preview_lyric_is_english(engine_id: &str, language: Option<&str>, lyrics: &[&str]) -> bool {
@@ -313,7 +398,11 @@ pub fn preview_lyric_is_english(engine_id: &str, language: Option<&str>, lyrics:
 
 pub fn assign_voice(track: &mut Track, assignment: VoiceAssignment<'_>) -> Result<(), String> {
     let engine = find(&track.engine_id)
-        .ok_or_else(|| format!("Voice engine is not installed: {}", track.engine_id))?;
+        .ok_or_else(|| tr!(
+            "app.engine_not_installed",
+            "Voice engine is not installed: {engine_id}",
+            engine_id = track.engine_id
+        ))?;
     (engine.assign_voice)(track, assignment);
     Ok(())
 }
@@ -354,7 +443,11 @@ pub fn scan_voice_choices(
     progress: &mut freeloid_engine_api::VoiceProviderProgressCallback,
 ) -> Result<freeloid_engine_api::VoiceProviderScan, String> {
     let engine =
-        find(engine_id).ok_or_else(|| format!("Voice engine is not installed: {engine_id}"))?;
+        find(engine_id).ok_or_else(|| tr!(
+            "app.engine_not_installed",
+            "Voice engine is not installed: {engine_id}",
+            engine_id = engine_id
+        ))?;
     (engine.voice_provider.scan)(root, progress)
 }
 
@@ -365,7 +458,11 @@ pub fn install_voice_choice(
     progress: &mut freeloid_engine_api::VoiceProviderProgressCallback,
 ) -> Result<freeloid_engine_api::VoiceProviderInstall, String> {
     let engine =
-        find(engine_id).ok_or_else(|| format!("Voice engine is not installed: {engine_id}"))?;
+        find(engine_id).ok_or_else(|| tr!(
+            "app.engine_not_installed",
+            "Voice engine is not installed: {engine_id}",
+            engine_id = engine_id
+        ))?;
     (engine.voice_provider.install)(archive, destination, progress)
 }
 
@@ -374,15 +471,27 @@ pub fn voice_settings(
     path: &std::path::Path,
 ) -> Result<EngineVoiceSettings, String> {
     let engine =
-        find(engine_id).ok_or_else(|| format!("Voice engine is not installed: {engine_id}"))?;
+        find(engine_id).ok_or_else(|| tr!(
+            "app.engine_not_installed",
+            "Voice engine is not installed: {engine_id}",
+            engine_id = engine_id
+        ))?;
     let provider = engine
         .voice_settings
-        .ok_or_else(|| format!("{} does not expose voice settings", engine.name))?;
+        .ok_or_else(|| tr!(
+            "engine.no_voice_settings",
+            "{engine} does not expose voice settings",
+            engine = engine.name
+        ))?;
     provider(path)
 }
 
 pub fn select(track: &mut Track, id: &str) -> Result<(), String> {
-    let engine = find(id).ok_or_else(|| format!("Voice engine is not installed: {id}"))?;
+    let engine = find(id).ok_or_else(|| tr!(
+            "app.engine_not_installed",
+            "Voice engine is not installed: {id}",
+            id = id
+        ))?;
     if track.engine_id == id {
         return Ok(());
     }

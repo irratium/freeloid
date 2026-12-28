@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 
 impl AudioEngine {
     pub fn is_playing(&self) -> bool {
@@ -144,7 +145,10 @@ impl AudioEngine {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
-            .ok_or_else(|| "No audio output device is available".to_owned())?;
+            .ok_or_else(|| tr!(
+                "audio.no_output_device",
+                "No audio output device is available"
+            ))?;
         let supported = device
             .default_output_config()
             .map_err(|error| error.to_string())?;
@@ -191,7 +195,10 @@ impl AudioEngine {
         self.waiting_for_render.store(false, Ordering::Relaxed);
         let first = (self.axis.ms(start as f64) * sample_rate as f64 / 1000.).round() as u64;
         if first >= end_frame {
-            return Err("No audio after this position".into());
+            return Err(tr!(
+                "audio.no_audio_after",
+                "No audio after this position"
+            ));
         }
         for voice in &mut voices {
             if first > voice.start_frame && first < voice.end_frame {
@@ -363,7 +370,11 @@ impl AudioEngine {
                     None,
                 )
             }
-            other => return Err(format!("Unsupported audio sample format: {other:?}")),
+            other => return Err(tr!(
+                    "audio.unsupported_sample_format",
+                    "Unsupported audio sample format: {sample_format}",
+                    sample_format = format!("{other:?}")
+                )),
         };
         let stream = match stream_result {
             Ok(stream) => stream,
@@ -425,7 +436,10 @@ impl AudioEngine {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
-            .ok_or_else(|| "No audio output device is available".to_owned())?;
+            .ok_or_else(|| tr!(
+                "audio.no_output_device",
+                "No audio output device is available"
+            ))?;
         let supported = device
             .default_output_config()
             .map_err(|error| error.to_string())?;
@@ -550,7 +564,11 @@ impl AudioEngine {
                         None,
                     )
                 }
-                other => return Err(format!("Unsupported audio sample format: {other:?}")),
+                other => return Err(tr!(
+                    "audio.unsupported_sample_format",
+                    "Unsupported audio sample format: {sample_format}",
+                    sample_format = format!("{other:?}")
+                )),
             };
             let stream = stream_result.map_err(|error| error.to_string())?;
             if let Ok(mut playback) = state.lock() {
@@ -564,10 +582,16 @@ impl AudioEngine {
             let state = self
                 .preview_state
                 .as_ref()
-                .ok_or_else(|| "Keyboard preview state is unavailable".to_owned())?;
+                .ok_or_else(|| tr!(
+                    "audio.keyboard_state_unavailable",
+                    "Keyboard preview state is unavailable"
+                ))?;
             let mut playback = state
                 .lock()
-                .map_err(|_| "Keyboard preview state is unavailable".to_owned())?;
+                .map_err(|_| tr!(
+                    "audio.keyboard_state_unavailable",
+                    "Keyboard preview state is unavailable"
+                ))?;
             playback.set_voice(voice, end_frame);
             self.preview_playing.store(true, Ordering::Relaxed);
         }

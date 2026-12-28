@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 
 pub fn icon(ui: &mut egui::Ui, index: usize, active: bool, tip: &str) -> egui::Response {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(22.), Sense::click());
@@ -316,31 +317,49 @@ impl FreeloidApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.;
                     let tools = [
-                        (Select, "Select · 1"),
+                        (Select, tr!("controls.select_tool", "Select · 1")),
                         (
                             if self.piano_tool == DrawPlus {
                                 DrawPlus
                             } else {
                                 Draw
                             },
-                            "Pen · 2",
+                            tr!("controls.pen_tool", "Pen · 2"),
                         ),
-                        (Erase, "Eraser · 3"),
-                        (Knife, "Knife · 4"),
-                        (PitchPoint, "Pitch point · 5"),
-                        (DrawPitch, "Draw pitch · Shift+1"),
-                        (PitchLine, "Pitch line · Shift+2"),
-                        (PitchSCurve, "S curve · Shift+3"),
-                        (PitchSineWave, "Sine wave · Shift+4"),
-                        (PitchSmoothen, "Smooth pitch · Shift+5"),
+                        (Erase, tr!("controls.eraser_tool", "Eraser · 3")),
+                        (Knife, tr!("controls.knife_tool", "Knife · 4")),
+                        (
+                            PitchPoint,
+                            tr!("controls.pitch_point_tool", "Pitch point · 5"),
+                        ),
+                        (
+                            DrawPitch,
+                            tr!("controls.draw_pitch_tool", "Draw pitch · Shift+1"),
+                        ),
+                        (
+                            PitchLine,
+                            tr!("controls.pitch_line_tool", "Pitch line · Shift+2"),
+                        ),
+                        (
+                            PitchSCurve,
+                            tr!("controls.pitch_scurve_tool", "S curve · Shift+3"),
+                        ),
+                        (
+                            PitchSineWave,
+                            tr!("controls.pitch_sine_tool", "Sine wave · Shift+4"),
+                        ),
+                        (
+                            PitchSmoothen,
+                            tr!("controls.pitch_smooth_tool", "Smooth pitch · Shift+5"),
+                        ),
                     ];
                     for (tool, label) in tools {
-                        if icon(ui, tool as usize, self.piano_tool == tool, label).clicked() {
+                        if icon(ui, tool as usize, self.piano_tool == tool, &label).clicked() {
                             self.piano_tool = tool;
                         }
                         if matches!(tool, Draw | DrawPlus) {
                             ui.menu_button("▾", |ui| {
-                                for (mode, title) in [(Draw, "Pen"), (DrawPlus, "Pen plus")] {
+                                for (mode, title) in [(Draw, tr!("controls.pen", "Pen")), (DrawPlus, tr!("controls.pen_plus", "Pen plus"))] {
                                     if ui
                                         .selectable_value(&mut self.piano_tool, mode, title)
                                         .clicked()
@@ -353,31 +372,58 @@ impl FreeloidApp {
                     }
                     ui.separator();
                     for (i, value, label) in [
-                        (17, &mut self.pitch_overwrite, "Overwrite pitch"),
-                        (18, &mut self.show_vibrato, "Show vibrato"),
-                        (19, &mut self.show_pitch, "Show pitch points"),
-                        (20, &mut self.show_final_pitch, "Show final pitch"),
-                        (22, &mut self.show_phonemes, "Phonemes"),
-                        (23, &mut self.show_expressions, "Expressions"),
+                        (
+                            17,
+                            &mut self.pitch_overwrite,
+                            tr!("controls.overwrite_pitch", "Overwrite pitch"),
+                        ),
+                        (
+                            18,
+                            &mut self.show_vibrato,
+                            tr!("controls.show_vibrato", "Show vibrato"),
+                        ),
+                        (
+                            19,
+                            &mut self.show_pitch,
+                            tr!("controls.show_pitch_points", "Show pitch points"),
+                        ),
+                        (
+                            20,
+                            &mut self.show_final_pitch,
+                            tr!("controls.show_final_pitch", "Show final pitch"),
+                        ),
+                        (
+                            22,
+                            &mut self.show_phonemes,
+                            tr!("controls.show_phonemes", "Phonemes"),
+                        ),
+                        (
+                            23,
+                            &mut self.show_expressions,
+                            tr!("controls.show_expressions", "Expressions"),
+                        ),
                     ] {
-                        if icon(ui, i, *value, label).clicked() {
+                        if icon(ui, i, *value, &label).clicked() {
                             *value = !*value;
                         }
                     }
                     ui.separator();
-                    ui.toggle_value(&mut self.show_ghost_notes, "Ghost notes");
+                    ui.toggle_value(
+                        &mut self.show_ghost_notes,
+                        tr!("controls.ghost_notes", "Ghost notes"),
+                    );
                     if self.snap_ticks > 1 {
                         self.editor.saved_snap = self.snap_ticks;
                     }
                     egui::ComboBox::from_id_salt("grid")
                         .width(65.)
                         .selected_text(if self.snap_ticks == 1 {
-                            "Off".into()
+                            tr!("controls.snap_off", "Off")
                         } else {
                             format!("1/{}", 1920 / self.snap_ticks)
                         })
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.snap_ticks, 1, "Off");
+                            ui.selectable_value(&mut self.snap_ticks, 1, tr!("controls.snap_off", "Off"));
                             for d in [1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128] {
                                 ui.selectable_value(
                                     &mut self.snap_ticks,
@@ -491,19 +537,31 @@ impl FreeloidApp {
             let tick = ui.data(|d| d.get_temp::<i32>(id)).unwrap_or_default();
             let m = axis.meter(tick);
             let bar = m.at(tick).0;
-            ui.label(format!("Bar {} · tick {}", bar + 1, tick));
+            ui.label(tr!(
+                "controls.bar_tick",
+                "Bar {bar} · tick {tick}",
+                bar = bar + 1,
+                tick = tick
+            ));
             if tick == 0 || self.project.tempos.contains_key(&tick) {
                 ui.add(
                     egui::DragValue::new(self.project.bpm_mut(tick))
                         .speed(0.25)
                         .range(30.0..=300.0)
-                        .suffix(" BPM"),
+                        .suffix(tr!("unit.bpm", " BPM")),
                 );
-                if tick > 0 && ui.button("Remove tempo change").clicked() {
+                if tick > 0
+                    && ui
+                        .button(tr!("controls.remove_tempo_change", "Remove tempo change"))
+                        .clicked()
+                {
                     self.project.tempos.remove(&tick);
                     ui.close();
                 }
-            } else if ui.button("Add tempo change").clicked() {
+            } else if ui
+                .button(tr!("controls.add_tempo_change", "Add tempo change"))
+                .clicked()
+            {
                 self.project.set_tempo(tick, self.project.bpm_at(tick));
             }
             ui.separator();
@@ -526,7 +584,11 @@ impl FreeloidApp {
             if (num, den) != (m.numerator, m.denominator) {
                 self.project.set_meter(bar, num, den);
             }
-            if explicit_meter && ui.button("Remove time signature").clicked() {
+            if explicit_meter
+                && ui
+                    .button(tr!("controls.remove_time_signature", "Remove time signature"))
+                    .clicked()
+            {
                 self.project.meters.remove(&bar);
                 ui.close();
             }
@@ -539,7 +601,7 @@ impl FreeloidApp {
             markers
                 .entry(tick)
                 .or_default()
-                .push_str(&format!("{bpm} BPM"));
+                .push_str(&tr!("controls.bpm_marker", "{bpm} BPM", bpm = bpm));
         }
         for (tick, text) in markers {
             let x = r.left() + (tick as f32 - scroll) * scale;

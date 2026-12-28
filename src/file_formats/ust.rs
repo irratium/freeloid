@@ -143,6 +143,8 @@ struct UstxTrack {
     track_name: String,
     phonemizer: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    engine_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     singer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     expression_graph: Option<String>,
@@ -282,6 +284,8 @@ pub(crate) fn export_ustx(project: &Project) -> Result<Vec<u8>, String> {
         tracks.push(UstxTrack {
             track_name: track.name.clone(),
             phonemizer: track.phonemizer.clone(),
+            engine_id: (track.engine_id != crate::model::UTAU_ENGINE_ID)
+                .then(|| track.engine_id.clone()),
             singer: track.singer_id.clone(),
             expression_graph: track.engine_settings.expression_graph.clone(),
             renderer_settings: UstxRendererSettings {
@@ -615,6 +619,20 @@ pub(crate) fn parse_ustx_at(text: &str, base: Option<&std::path::Path>) -> Resul
                     yaml_field(track, "phonemizer").and_then(serde_yaml::Value::as_str)
                 {
                     result.phonemizer = id.to_owned();
+                }
+                if let Some(id) = yaml_field(track, "engine_id").and_then(serde_yaml::Value::as_str)
+                    && crate::engine::find(id).is_some()
+                {
+                    result.engine_id = id.to_owned();
+                    result.engine_selected = true;
+                }
+                if result.phonemizer == "synthv-phones" {
+                    result.engine_id = crate::model::SYNTHV_ENGINE_ID.to_owned();
+                    result.engine_selected = true;
+                }
+                if result.phonemizer == "v6-lyrics" {
+                    result.engine_id = crate::model::V6_ENGINE_ID.to_owned();
+                    result.engine_selected = true;
                 }
                 result.mute = yaml_field(track, "mute")
                     .and_then(serde_yaml::Value::as_bool)

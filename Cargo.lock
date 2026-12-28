@@ -1457,6 +1457,7 @@ dependencies = [
  "freeloid-engine-synthv",
  "freeloid-engine-utau",
  "freeloid-engine-v6",
+ "freeloid-engine-v7",
  "hound",
  "image",
  "midly",
@@ -1504,6 +1505,18 @@ dependencies = [
 
 [[package]]
 name = "freeloid-engine-v6"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "freeloid-engine-api",
+ "freeloid-g2p",
+ "memchr",
+ "rayon",
+ "zip",
+]
+
+[[package]]
+name = "freeloid-engine-v7"
 version = "0.1.0"
 dependencies = [
  "anyhow",

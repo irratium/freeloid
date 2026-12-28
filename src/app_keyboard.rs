@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 
 const KEYBOARD_PREVIEW_PREFETCH_RADIUS: i32 = 6;
 const KEYBOARD_PREVIEW_CACHE_LIMIT: usize = 64;
@@ -8,7 +9,7 @@ impl FreeloidApp {
         let track = self.project.tracks.get(self.selected_track)?;
         let path = track.voicebank_path.as_deref()?;
         Some(format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             track.engine_id,
             path,
             track.voice_color.as_deref().unwrap_or(""),
@@ -23,6 +24,9 @@ impl FreeloidApp {
                 .as_deref()
                 .unwrap_or(""),
             track.engine_settings.v6_speaker.as_deref().unwrap_or(""),
+            track.engine_settings.v7_language.as_deref().unwrap_or(""),
+            track.engine_settings.v7_speaker.as_deref().unwrap_or(""),
+            track.engine_settings.v7_voice_type.as_deref().unwrap_or(""),
             track.engine_settings.synthv_seed,
             track.engine_settings.synthv_pitch_seed,
         ))
@@ -163,7 +167,11 @@ impl FreeloidApp {
             }
             Ok(Err(error)) => {
                 self.keyboard_sample_failures.insert((key, tone));
-                self.status = format!("Keyboard voice preview: {error}");
+                self.status = tr!(
+                    "keyboard.preview_status",
+                    "Keyboard voice preview: {error}",
+                    error = error
+                );
             }
             Err(TryRecvError::Empty) => {
                 self.keyboard_sample_request = Some((key, tone, receiver));
@@ -171,7 +179,10 @@ impl FreeloidApp {
             }
             Err(TryRecvError::Disconnected) => {
                 self.keyboard_sample_failures.insert((key, tone));
-                self.status = "Keyboard voice preview worker stopped unexpectedly".into();
+                self.status = tr!(
+                    "keyboard.preview_worker_stopped",
+                    "Keyboard voice preview worker stopped unexpectedly"
+                );
             }
         }
     }

@@ -228,6 +228,9 @@ impl RenderHasher {
         self.opt_string(&settings.synthv_model_identity);
         self.opt_string(&settings.v6_language);
         self.opt_string(&settings.v6_speaker);
+        self.opt_string(&settings.v7_language);
+        self.opt_string(&settings.v7_speaker);
+        self.opt_string(&settings.v7_voice_type);
         self.opt_string(&settings.utau_resampler);
         self.opt_string(&settings.renderer);
         self.opt_string(&settings.expression_graph);

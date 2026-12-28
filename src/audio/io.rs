@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 use std::{fs::File, io::Cursor};
 use symphonia::core::{
     codecs::audio::AudioDecoderOptions,
@@ -27,7 +28,7 @@ pub(crate) fn inspect_audio(path: &Path) -> Result<(f64, Vec<[f32; 2]>), String>
         })
         .collect();
     if frames.is_empty() {
-        return Err("Audio file contains no samples".into());
+        return Err(tr!("audio.no_samples", "Audio file contains no samples"));
     }
     let waveform = (0..2048)
         .map(|bin| {
@@ -158,28 +159,52 @@ fn decode_symphonia(path: &Path, extension: &str) -> Result<DecodedAudio, String
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|error| format!("Could not probe audio: {error}"))?;
+        .map_err(|error| {
+            tr!(
+                "audio.probe_failed",
+                "Could not probe audio: {error}",
+                error = error
+            )
+        })?;
     let track = format
         .default_track(TrackType::Audio)
-        .ok_or("Audio file contains no audio track")?;
+        .ok_or_else(|| {
+            tr!("audio.no_audio_track", "Audio file contains no audio track")
+        })?;
     let track_id = track.id;
     let codec_params = track
         .codec_params
         .as_ref()
         .and_then(|params| params.audio())
-        .ok_or("Audio track has no codec parameters")?;
+        .ok_or_else(|| {
+            tr!(
+                "audio.no_codec_params",
+                "Audio track has no codec parameters"
+            )
+        })?;
     let sample_rate = codec_params
         .sample_rate
-        .ok_or("Audio track has no sample rate")?;
+        .ok_or_else(|| tr!("audio.no_sample_rate", "Audio track has no sample rate"))?;
     let channels = codec_params
         .channels
         .as_ref()
-        .ok_or("Audio track has no channel layout")?
+        .ok_or_else(|| {
+            tr!(
+                "audio.no_channel_layout",
+                "Audio track has no channel layout"
+            )
+        })?
         .count()
         .max(1);
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(codec_params, &AudioDecoderOptions::default())
-        .map_err(|error| format!("Could not create audio decoder: {error}"))?;
+        .map_err(|error| {
+            tr!(
+                "audio.decoder_failed",
+                "Could not create audio decoder: {error}",
+                error = error
+            )
+        })?;
     let mut samples = Vec::new();
     loop {
         let packet = match format.next_packet() {
@@ -190,9 +215,19 @@ fn decode_symphonia(path: &Path, extension: &str) -> Result<DecodedAudio, String
                 continue;
             }
             Err(SymphoniaError::IoError(error)) => {
-                return Err(format!("Could not read audio: {error}"));
+                return Err(tr!(
+                    "audio.read_failed",
+                    "Could not read audio: {error}",
+                    error = error
+                ));
             }
-            Err(error) => return Err(format!("Could not read audio packet: {error}")),
+            Err(error) => {
+                return Err(tr!(
+                    "audio.read_packet_failed",
+                    "Could not read audio packet: {error}",
+                    error = error
+                ));
+            }
         };
         if packet.track_id != track_id {
             continue;
@@ -204,11 +239,17 @@ fn decode_symphonia(path: &Path, extension: &str) -> Result<DecodedAudio, String
                 samples.extend(buffer);
             }
             Err(SymphoniaError::DecodeError(_)) => continue,
-            Err(error) => return Err(format!("Could not decode audio packet: {error}")),
+            Err(error) => {
+                return Err(tr!(
+                    "audio.decode_packet_failed",
+                    "Could not decode audio packet: {error}",
+                    error = error
+                ));
+            }
         }
     }
     if samples.is_empty() {
-        return Err("Audio file contains no samples".into());
+        return Err(tr!("audio.no_samples", "Audio file contains no samples"));
     }
     Ok(DecodedAudio {
         channels,

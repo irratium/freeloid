@@ -1,4 +1,5 @@
 use crate::app_assets::IMAGE_TEXTURE_OPTIONS;
+use crate::{tr, trn};
 use eframe::egui;
 use eframe::egui::{Color32, Sense, Stroke};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ const ENGINE_NAMES: &[(&str, &str)] = &[
     ("utau", "UTAU"),
     ("synthv", "SynthV"),
     ("v6", "VOCALOID6"),
+    ("v7", "VOCALOID7"),
 ];
 const CATALOG_CARD_HEIGHT: f32 = 116.;
 const CATALOG_ICON_SIZE: f32 = 96.;
@@ -38,6 +40,8 @@ pub struct CatalogVoice {
     #[serde(default)]
     pub languages: Vec<String>,
     #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
     pub gender: Option<String>,
     #[serde(default)]
     pub engine_version: Option<String>,
@@ -52,6 +56,7 @@ pub struct CatalogLogos {
     pub utau: Option<egui::TextureHandle>,
     pub synthv: Option<egui::TextureHandle>,
     pub v6: Option<egui::TextureHandle>,
+    pub v7: Option<egui::TextureHandle>,
     pub fallback: Option<egui::TextureHandle>,
 }
 
@@ -61,6 +66,7 @@ impl CatalogLogos {
             "utau" => self.utau.as_ref().or(self.fallback.as_ref()),
             "synthv" => self.synthv.as_ref().or(self.fallback.as_ref()),
             "v6" => self.v6.as_ref().or(self.fallback.as_ref()),
+            "v7" => self.v7.as_ref().or(self.fallback.as_ref()),
             _ => self.fallback.as_ref(),
         }
     }
@@ -69,6 +75,16 @@ impl CatalogLogos {
 impl CatalogVoice {
     fn key(&self) -> String {
         voice_key(&self.engine, &self.id)
+    }
+
+    fn matches_search(&self, needle: &str) -> bool {
+        needle.is_empty()
+            || self.name.to_lowercase().contains(needle)
+            || self.id.to_lowercase().contains(needle)
+            || self
+                .tags
+                .iter()
+                .any(|tag| tag.to_lowercase().contains(needle))
     }
 }
 
@@ -122,6 +138,8 @@ struct RawVoice {
     archive: Option<RawArchive>,
     #[serde(default)]
     engine_params: Option<serde_json::Value>,
+    #[serde(default)]
+    tags: Vec<String>,
     #[serde(default)]
     icon_url: Option<String>,
 }
@@ -180,9 +198,17 @@ fn request_transport_url(url: &str) -> String {
 
 fn parse_catalog(base_url: &str, body: &str) -> Result<Vec<CatalogVoice>, String> {
     let base = reqwest::Url::parse(base_url)
-        .map_err(|error| format!("invalid voicebank catalog URL: {error}"))?;
+        .map_err(|error| tr!(
+            "catalog.invalid_url",
+            "invalid voicebank catalog URL: {error}",
+            error = error
+        ))?;
     let payload: RawCatalog = serde_json::from_str(body)
-        .map_err(|error| format!("invalid voicebank catalog response: {error}"))?;
+        .map_err(|error| tr!(
+            "catalog.invalid_response",
+            "invalid voicebank catalog response: {error}",
+            error = error
+        ))?;
     let mut voices = Vec::new();
     for raw in payload.voices {
         let Some(raw_url) = raw.archive_url.as_deref().map(str::trim) else {
@@ -269,6 +295,12 @@ fn parse_catalog(base_url: &str, body: &str) -> Result<Vec<CatalogVoice>, String
             archive_file,
             archive_size: raw.archive.and_then(|archive| archive.size),
             languages,
+            tags: raw
+                .tags
+                .into_iter()
+                .map(|tag| tag.trim().to_owned())
+                .filter(|tag| !tag.is_empty())
+                .collect(),
             gender,
             engine_version,
             voicebank_version,
@@ -307,7 +339,7 @@ fn canonical_catalog_base() -> String {
 }
 
 fn fetch_catalog() -> Result<Vec<CatalogVoice>, String> {
-    let mut last_error = String::from("no voicebank catalog URL available");
+    let mut last_error = tr!("catalog.no_url", "no voicebank catalog URL available");
     let canonical_base = canonical_catalog_base();
     for url in catalog_urls() {
         let local = url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost");
@@ -323,7 +355,11 @@ fn fetch_catalog() -> Result<Vec<CatalogVoice>, String> {
         {
             Ok(client) => client,
             Err(error) => {
-                last_error = format!("could not create HTTP client: {error}");
+                last_error = tr!(
+                    "common.http_client_failed",
+                    "could not create HTTP client: {error}",
+                    error = error
+                );
                 continue;
             }
         };
@@ -339,18 +375,30 @@ fn fetch_catalog() -> Result<Vec<CatalogVoice>, String> {
         {
             Ok(response) => response,
             Err(error) => {
-                last_error = format!("network error: {error}");
+                last_error = tr!(
+                    "common.network_error",
+                    "network error: {error}",
+                    error = error
+                );
                 continue;
             }
         };
         if !response.status().is_success() {
-            last_error = format!("server returned HTTP {}", response.status());
+            last_error = tr!(
+                    "common.http_error",
+                    "server returned HTTP {status}",
+                    status = response.status()
+                );
             continue;
         }
         let body = match response.text() {
             Ok(body) => body,
             Err(error) => {
-                last_error = format!("could not read response: {error}");
+                last_error = tr!(
+                    "common.read_response_failed",
+                    "could not read response: {error}",
+                    error = error
+                );
                 continue;
             }
         };
@@ -493,7 +541,15 @@ pub struct VoiceCatalog {
     #[cfg(test)]
     last_card_rect: Option<egui::Rect>,
     #[cfg(test)]
+    last_close_rect: Option<egui::Rect>,
+    #[cfg(test)]
+    last_refresh_rect: Option<egui::Rect>,
+    #[cfg(test)]
+    last_engine_rects: Vec<egui::Rect>,
+    #[cfg(test)]
     suppress_install_threads: bool,
+    #[cfg(test)]
+    suppress_fetch_threads: bool,
     last_prune_check: Option<Instant>,
 }
 
@@ -547,7 +603,15 @@ impl VoiceCatalog {
             #[cfg(test)]
             last_card_rect: None,
             #[cfg(test)]
+            last_close_rect: None,
+            #[cfg(test)]
+            last_refresh_rect: None,
+            #[cfg(test)]
+            last_engine_rects: Vec::new(),
+            #[cfg(test)]
             suppress_install_threads: false,
+            #[cfg(test)]
+            suppress_fetch_threads: false,
             last_prune_check: None,
         }
     }
@@ -666,6 +730,10 @@ impl VoiceCatalog {
         self.manual_loading = manual;
         self.fetch_error = None;
         self.last_attempt = Some(Instant::now());
+        #[cfg(test)]
+        if self.suppress_fetch_threads {
+            return;
+        }
         let (sender, receiver) = mpsc::channel();
         self.fetch_receiver = Some(receiver);
         crate::platform::spawn_worker("voice-catalog-worker", move || {
@@ -694,13 +762,7 @@ impl VoiceCatalog {
         self.refresh_installed_state();
         self.window_open = true;
         self.reopen_with_picker = true;
-        let missing_icons = self
-            .voices
-            .iter()
-            .any(|voice| voice.icon_url.is_none());
-        if (!self.loaded || missing_icons) && !self.loading {
-            self.start_fetch(true);
-        }
+        self.start_fetch(true);
     }
 
     pub fn set_singer_picker_open(&mut self, open: bool) {
@@ -768,7 +830,7 @@ impl VoiceCatalog {
         self.install_active = Some(InstallProgress {
             key,
             name: voice.name.clone(),
-            stage: "Starting download…".into(),
+            stage: tr!("catalog.starting_download", "Starting download…"),
             progress: 0.,
         });
         let (sender, receiver) = mpsc::channel();
@@ -810,20 +872,29 @@ impl VoiceCatalog {
                             save_installed_state(&self.installed);
                             let updates = self.update_count();
                             if updates > 0 {
-                                *status = format!(
-                                    "Voicebank updates available: {updates}. Use Tools → Voicebank catalog…"
+                                *status = tr!(
+                                    "catalog.updates_status",
+                                    "Voicebank updates available: {updates}. Use Tools → Voicebank catalog…",
+                                    updates = updates
                                 );
                             } else if manual {
-                                *status = "Voicebank catalog is up to date".into();
+                                *status = tr!("catalog.up_to_date", "Voicebank catalog is up to date");
                             }
                         }
                         Err(error) => {
                             self.fetch_error = Some(error.clone());
                             if manual {
                                 *status = if self.loaded {
-                                    "Voicebank catalog refresh failed; showing cached list".into()
+                                    tr!(
+                                        "catalog.refresh_cached",
+                                        "Voicebank catalog refresh failed; showing cached list"
+                                    )
                                 } else {
-                                    format!("Voicebank catalog check failed: {error}")
+                                    tr!(
+                                        "catalog.check_failed",
+                                        "Voicebank catalog check failed: {error}",
+                                        error = error
+                                    )
                                 };
                             }
                         }
@@ -835,7 +906,10 @@ impl VoiceCatalog {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.loading = false;
-                    self.fetch_error = Some("voicebank catalog worker stopped".into());
+                    self.fetch_error = Some(tr!(
+                        "catalog.fetch_worker_stopped",
+                        "voicebank catalog worker stopped"
+                    ));
                 }
             }
         }
@@ -861,7 +935,10 @@ impl VoiceCatalog {
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        finished = Some(Err("voicebank install worker stopped".into()));
+                        finished = Some(Err(tr!(
+                            "catalog.install_worker_stopped",
+                            "voicebank install worker stopped"
+                        )));
                         break;
                     }
                 }
@@ -881,7 +958,11 @@ impl VoiceCatalog {
                             },
                         );
                         save_installed_state(&self.installed);
-                        *status = format!("Installed voicebank: {}", outcome.name);
+                        *status = tr!(
+                            "catalog.installed_status",
+                            "Installed voicebank: {name}",
+                            name = outcome.name
+                        );
                         events.push(CatalogEvent {
                             engine: outcome.engine,
                             name: outcome.name,
@@ -891,7 +972,11 @@ impl VoiceCatalog {
                     }
                     Err(error) => {
                         self.install_error = Some(error.clone());
-                        *status = format!("Voicebank install failed: {error}");
+                        *status = tr!(
+                            "catalog.install_failed",
+                            "Voicebank install failed: {error}",
+                            error = error
+                        );
                     }
                 }
                 self.start_next_install();
@@ -971,15 +1056,24 @@ impl VoiceCatalog {
             .map(|rect| rect.size())
             .or(self.last_picker_size)
             .unwrap_or_else(|| egui::vec2(560., 640.));
-        let desired_size = egui::vec2((base_size.x + 44.).max(420.), base_size.y.max(460.));
+        let desired_size = egui::vec2(
+            (base_size.x + 44.).max(420.),
+            crate::SINGER_PICKER_WINDOW_HEIGHT,
+        );
         self.request_icons(ctx, &voices);
         let textures = self.textures.clone();
         let mut close_requested = false;
         let mut refresh = false;
+        #[cfg(test)]
+        {
+            self.last_close_rect = None;
+            self.last_refresh_rect = None;
+            self.last_engine_rects.clear();
+        }
         let mut install_voice: Option<CatalogVoice> = None;
         let mut update_all = false;
 
-        let mut window = egui::Window::new("Voicebank catalog")
+        let mut window = egui::Window::new(tr!("catalog.title", "Voicebank catalog"))
             .id(egui::Id::unique("voicebank_catalog_modal"))
             .title_bar(false)
             .collapsible(false)
@@ -1012,60 +1106,102 @@ impl VoiceCatalog {
 
         let _show_result = window.show(ctx, |ui| {
             let outer_size = desired_size;
-            ui.set_min_size(egui::vec2(outer_size.x - 16., outer_size.y - 16.));
-            ui.set_max_width(outer_size.x - 16.);
+            ui.set_min_size(egui::vec2(
+                outer_size.x - 16.,
+                crate::SINGER_PICKER_WINDOW_HEIGHT - 14.,
+            ));
+            ui.set_max_size(egui::vec2(
+                outer_size.x - 16.,
+                crate::SINGER_PICKER_WINDOW_HEIGHT - 14.,
+            ));
             ui.spacing_mut().item_spacing.y = 10.;
 
             ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Voicebank catalog").size(21.).strong().color(text));
-                    ui.label(
-                        egui::RichText::new("Download and update voices from freeloid.com")
-                            .size(11.5)
-                            .color(muted),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let button_size = egui::vec2(32., 32.);
-                    let close_clicked = ui
-                        .push_id("catalog-close-button", |ui| {
-                            ui.add(
-                                egui::Button::new(egui::RichText::new("×").size(23.).color(text))
-                                    .fill(egui::Color32::TRANSPARENT)
-                                    .stroke(Stroke::new(1., line))
-                                    .corner_radius(egui::CornerRadius::same(8))
-                                    .min_size(button_size),
+                let spacing = ui.spacing().item_spacing.x;
+                let buttons_width = 190.0;
+                let title_width = (ui.available_width() - buttons_width - spacing).max(160.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(title_width, 42.),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        ui.set_width(title_width);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(tr!("catalog.title", "Voicebank catalog"))
+                                    .size(21.)
+                                    .strong()
+                                    .color(text),
                             )
-                            .on_hover_text("Close")
-                        })
-                        .inner
-                        .clicked();
-                    if close_clicked {
-                        close_requested = true;
-                    }
-                    ui.add_space(4.);
-                    let refresh_button = egui::Button::new(
-                        egui::RichText::new(if self.loading { "Loading…" } else { "Refresh" })
+                            .truncate(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(tr!(
+                                    "catalog.subtitle",
+                                    "Download and update voices from freeloid.com"
+                                ))
+                                .size(11.5)
+                                .color(muted),
+                            )
+                            .truncate(),
+                        );
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 42.),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let button_size = egui::vec2(32., 32.);
+                        let close_response = ui
+                            .push_id("catalog-close-button", |ui| {
+                                ui.add(
+                                    egui::Button::new(egui::RichText::new("×").size(23.).color(text))
+                                        .fill(egui::Color32::TRANSPARENT)
+                                        .stroke(Stroke::new(1., line))
+                                        .corner_radius(egui::CornerRadius::same(8))
+                                        .min_size(button_size),
+                                )
+                                .on_hover_text(tr!("common.close", "Close"))
+                            })
+                            .inner;
+                        #[cfg(test)]
+                        {
+                            self.last_close_rect = Some(close_response.rect);
+                        }
+                        if close_response.clicked() {
+                            close_requested = true;
+                        }
+                        ui.add_space(4.);
+                        let refresh_button = egui::Button::new(
+                            egui::RichText::new(if self.loading {
+                                tr!("catalog.loading", "Loading…")
+                            } else {
+                                tr!("catalog.refresh", "Refresh")
+                            })
                             .size(12.5)
                             .color(if self.loading { muted } else { text }),
-                    )
-                    .fill(egui::Color32::from_rgb(53, 54, 62))
-                    .stroke(Stroke::new(1., line))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .min_size(egui::vec2(0., 30.));
-                    let refresh_clicked = ui
-                        .push_id("catalog-refresh-button", |ui| {
-                            ui.add_enabled(!self.loading, refresh_button)
-                        })
-                        .inner
-                        .clicked();
-                    if refresh_clicked {
-                        refresh = true;
-                    }
-                    if self.loading {
-                        ui.spinner();
-                    }
-                });
+                        )
+                        .fill(egui::Color32::from_rgb(53, 54, 62))
+                        .stroke(Stroke::new(1., line))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .min_size(egui::vec2(92., 30.));
+                        let refresh_response = ui
+                            .push_id("catalog-refresh-button", |ui| {
+                                ui.add_enabled(!self.loading, refresh_button)
+                            })
+                            .inner;
+                        #[cfg(test)]
+                        {
+                            self.last_refresh_rect = Some(refresh_response.rect);
+                        }
+                        if refresh_response.clicked() {
+                            refresh = true;
+                        }
+                        if self.loading {
+                            ui.spinner();
+                        }
+                    },
+                );
             });
 
             if let Some(error) = &self.fetch_error {
@@ -1077,7 +1213,11 @@ impl VoiceCatalog {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            egui::RichText::new(format!("Could not refresh catalog: {error}"))
+                            egui::RichText::new(tr!(
+                                    "catalog.refresh_failed",
+                                    "Could not refresh catalog: {error}",
+                                    error = error
+                                ))
                                 .size(11.5)
                                 .color(egui::Color32::from_rgb(255, 190, 170)),
                         );
@@ -1098,7 +1238,11 @@ impl VoiceCatalog {
                             if !self.install_queue.is_empty() {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(
-                                        egui::RichText::new(format!("+{} queued", self.install_queue.len()))
+                                        egui::RichText::new(tr!(
+                                            "catalog.queued",
+                                            "+{count} queued",
+                                            count = self.install_queue.len()
+                                        ))
                                             .size(11.5)
                                             .color(muted),
                                     );
@@ -1127,9 +1271,11 @@ impl VoiceCatalog {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "{update_count} voicebank update{} available",
-                                    if update_count == 1 { "" } else { "s" }
+                                egui::RichText::new(trn!(
+                                    "catalog.updates_available",
+                                    update_count,
+                                    "{count} voicebank update available",
+                                    "{count} voicebank updates available"
                                 ))
                                 .strong()
                                 .color(egui::Color32::from_rgb(255, 210, 190)),
@@ -1139,7 +1285,7 @@ impl VoiceCatalog {
                                     .push_id("catalog-update-all", |ui| {
                                         ui.add(
                                             egui::Button::new(
-                                                egui::RichText::new("Update all")
+                                                egui::RichText::new(tr!("catalog.update_all", "Update all"))
                                                     .strong()
                                                     .color(egui::Color32::WHITE),
                                             )
@@ -1159,15 +1305,16 @@ impl VoiceCatalog {
                     });
             }
 
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text(tr!("catalog.search_placeholder", "Search voices…"))
+                    .desired_width(ui.available_width())
+                    .margin(egui::Margin::symmetric(9, 6)),
+            );
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Search voices…")
-                        .desired_width(190.)
-                        .margin(egui::Margin::symmetric(9, 6)),
-                );
-                ui.add_space(4.);
-                for (id, label) in [("", "All"), ("utau", "UTAU"), ("synthv", "SynthV"), ("v6", "VOCALOID6")] {
+                ui.spacing_mut().item_spacing.x = 6.;
+                let all_label = tr!("common.all", "All");
+                for (id, label) in [("", all_label.as_str()), ("utau", "UTAU"), ("synthv", "SynthV"), ("v6", "VOCALOID6"), ("v7", "VOCALOID7")] {
                     let selected = self.engine_filter == id;
                     let button = egui::Button::new(
                         egui::RichText::new(label)
@@ -1180,14 +1327,14 @@ impl VoiceCatalog {
                     } else {
                         egui::Color32::from_rgb(47, 48, 55)
                     })
-                    .stroke(if selected { Stroke::NONE } else { Stroke::new(1., line) })
                     .corner_radius(egui::CornerRadius::same(12))
                     .min_size(egui::vec2(0., 26.));
-                    let clicked = ui
+                    let response = ui
                         .push_id(("catalog-engine", id), |ui| ui.add(button))
-                        .inner
-                        .clicked();
-                    if clicked {
+                        .inner;
+                    #[cfg(test)]
+                    self.last_engine_rects.push(response.rect);
+                    if response.clicked() {
                         self.engine_filter = id.to_owned();
                     }
                 }
@@ -1197,13 +1344,25 @@ impl VoiceCatalog {
                 ui.add_space(20.);
                 ui.vertical_centered(|ui| {
                     ui.spinner();
-                    ui.label(egui::RichText::new("Loading voicebank catalog…").color(muted));
+                    ui.label(
+                        egui::RichText::new(tr!(
+                            "catalog.loading_list",
+                            "Loading voicebank catalog…"
+                        ))
+                        .color(muted),
+                    );
                 });
                 return;
             }
             if !self.loaded && !self.loading {
                 if self.fetch_error.is_none() {
-                    ui.label(egui::RichText::new("Catalog has not been loaded yet.").color(muted));
+                    ui.label(
+                        egui::RichText::new(tr!(
+                            "catalog.not_loaded",
+                            "Catalog has not been loaded yet."
+                        ))
+                        .color(muted),
+                    );
                 }
                 return;
             }
@@ -1213,16 +1372,20 @@ impl VoiceCatalog {
                 .iter()
                 .filter(|voice| {
                     (self.engine_filter.is_empty() || voice.engine == self.engine_filter)
-                        && (needle.is_empty()
-                            || voice.name.to_lowercase().contains(&needle)
-                            || voice.id.to_lowercase().contains(&needle))
+                        && voice.matches_search(&needle)
                 })
                 .cloned()
                 .collect::<Vec<_>>();
             if filtered.is_empty() {
                 ui.add_space(12.);
                 ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new("No voicebanks match the current filter.").color(muted));
+                    ui.label(
+                        egui::RichText::new(tr!(
+                            "catalog.no_matches",
+                            "No voicebanks match the current filter."
+                        ))
+                        .color(muted),
+                    );
                 });
                 return;
             }
@@ -1322,8 +1485,17 @@ impl VoiceCatalog {
                                         .color(accent_bright),
                                 );
                                 let mut meta = vec![
-                                    format!("rev {}", voice.revision),
-                                    format!("{} downloads", voice.downloads),
+                                    tr!(
+                                        "catalog.rev",
+                                        "rev {rev}",
+                                        rev = voice.revision
+                                    ),
+                                    trn!(
+                                        "catalog.downloads",
+                                        voice.downloads,
+                                        "{count} download",
+                                        "{count} downloads"
+                                    ),
                                 ];
                                 if let Some(version) = &voice.engine_version {
                                     meta.push(version.clone());
@@ -1357,14 +1529,20 @@ impl VoiceCatalog {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if busy {
                                     ui.label(
-                                        egui::RichText::new(if active { "Installing…" } else { "Queued…" })
+                                        egui::RichText::new(if active {
+                                            tr!("catalog.installing_button", "Installing…")
+                                        } else {
+                                            tr!("catalog.queued_button", "Queued…")
+                                        })
                                             .size(12.)
                                             .color(muted),
                                     );
                                 } else if let Some(installed_rev) = installed_revision {
                                     if needs_update {
                                         let button = egui::Button::new(
-                                            egui::RichText::new("Update").strong().color(egui::Color32::WHITE),
+                                            egui::RichText::new(tr!("catalog.update_button", "Update"))
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
                                         )
                                         .fill(accent_bright)
                                         .stroke(Stroke::NONE)
@@ -1381,20 +1559,26 @@ impl VoiceCatalog {
                                             install_voice = Some(voice.clone());
                                         }
                                         ui.label(
-                                            egui::RichText::new(format!("installed rev {installed_rev}"))
+                                            egui::RichText::new(tr!(
+                                                "catalog.installed_rev",
+                                                "installed rev {rev}",
+                                                rev = installed_rev
+                                            ))
                                                 .size(11.)
                                                 .color(muted),
                                         );
                                     } else {
                                         ui.label(
-                                            egui::RichText::new("Installed")
+                                            egui::RichText::new(tr!("catalog.installed", "Installed"))
                                                 .size(12.)
                                                 .color(egui::Color32::from_rgb(120, 205, 150)),
                                         );
                                     }
                                 } else {
                                     let button = egui::Button::new(
-                                        egui::RichText::new("Install").strong().color(egui::Color32::WHITE),
+                                        egui::RichText::new(tr!("catalog.install_button", "Install"))
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
                                     )
                                     .fill(accent)
                                     .stroke(Stroke::NONE)
@@ -1429,12 +1613,16 @@ impl VoiceCatalog {
             self.start_fetch(true);
         }
         if let Some(voice) = install_voice {
-            *status = format!("Installing voicebank: {}", voice.name);
+            *status = tr!(
+                "catalog.installing_status",
+                "Installing voicebank: {name}",
+                name = voice.name
+            );
             self.enqueue_install(voice);
         }
         if update_all {
             self.start_update_all();
-            *status = "Updating voicebanks…".into();
+            *status = tr!("status.updating_voicebanks", "Updating voicebanks…");
         }
     }
 }
@@ -1572,11 +1760,18 @@ fn staged_top_and_inner(staging: &Path, root: &Path) -> Result<(PathBuf, PathBuf
     let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let relative = root
         .strip_prefix(&staging)
-        .map_err(|_| "installed voicebank is outside the staging folder".to_owned())?;
+        .map_err(|_| {
+            tr!(
+                "catalog.outside_staging",
+                "installed voicebank is outside the staging folder"
+            )
+        })?;
     let first = relative
         .components()
         .next()
-        .ok_or_else(|| "installed voicebank has no folder".to_owned())?;
+        .ok_or_else(|| {
+            tr!("catalog.no_folder", "installed voicebank has no folder")
+        })?;
     let staged_top = staging.join(first.as_os_str());
     let inner = relative
         .strip_prefix(first.as_os_str())
@@ -1631,7 +1826,11 @@ fn perform_install(
 
         let _ = sender.send(InstallMessage::Progress {
             key: key.clone(),
-            stage: format!("Downloading {}", voice.name),
+            stage: tr!(
+                "catalog.stage_downloading",
+                "Downloading {name}",
+                name = voice.name
+            ),
             progress: 0.,
         });
         let archive_path = download_dir.join(&voice.archive_file);
@@ -1639,7 +1838,11 @@ fn perform_install(
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(900))
             .build()
-            .map_err(|error| format!("could not create HTTP client: {error}"))?;
+            .map_err(|error| tr!(
+                    "common.http_client_failed",
+                    "could not create HTTP client: {error}",
+                    error = error
+                ))?;
         let mut response = client
             .get(request_transport_url(&voice.archive_url))
             .header("Accept-Encoding", "identity")
@@ -1648,9 +1851,19 @@ fn perform_install(
                 format!("Freeloid/{}", crate::updates::app_version()),
             )
             .send()
-            .map_err(|error| format!("download failed: {error}"))?;
+            .map_err(|error| {
+                tr!(
+                    "common.download_failed",
+                    "download failed: {error}",
+                    error = error
+                )
+            })?;
         if !response.status().is_success() {
-            return Err(format!("download failed: HTTP {}", response.status()));
+            return Err(tr!(
+                "common.download_http_failed",
+                "download failed: HTTP {status}",
+                status = response.status()
+            ));
         }
         let expected_size = response.content_length().or(voice.archive_size);
         let mut file = fs::File::create(&archive_path).map_err(|error| error.to_string())?;
@@ -1659,7 +1872,13 @@ fn perform_install(
         loop {
             let read = response
                 .read(&mut buffer)
-                .map_err(|error| format!("download failed: {error}"))?;
+                .map_err(|error| {
+                tr!(
+                    "common.download_failed",
+                    "download failed: {error}",
+                    error = error
+                )
+            })?;
             if read == 0 {
                 break;
             }
@@ -1672,7 +1891,11 @@ fn perform_install(
                 .unwrap_or(0.);
             let _ = sender.send(InstallMessage::Progress {
                 key: key.clone(),
-                stage: format!("Downloading {}", voice.name),
+                stage: tr!(
+                "catalog.stage_downloading",
+                "Downloading {name}",
+                name = voice.name
+            ),
                 progress: ratio * 0.55,
             });
         }
@@ -1680,14 +1903,17 @@ fn perform_install(
         if let Some(expected) = voice.archive_size
             && downloaded != expected
         {
-            return Err(format!(
-                "downloaded size {downloaded} does not match expected {expected}"
+            return Err(tr!(
+                "catalog.download_size_mismatch",
+                "downloaded size {downloaded} does not match expected {expected}",
+                downloaded = downloaded,
+                expected = expected
             ));
         }
 
         let _ = sender.send(InstallMessage::Progress {
             key: key.clone(),
-            stage: "Installing voicebank".into(),
+            stage: tr!("catalog.stage_installing", "Installing voicebank"),
             progress: 0.56,
         });
         let progress_sender = sender.clone();
@@ -1696,7 +1922,7 @@ fn perform_install(
             let _ = progress_sender.send(InstallMessage::Progress {
                 key: progress_key.clone(),
                 stage: if event.stage.is_empty() {
-                    "Installing voicebank".into()
+                    tr!("catalog.stage_installing", "Installing voicebank")
                 } else {
                     event.stage.clone()
                 },
@@ -1721,12 +1947,23 @@ fn perform_install(
                 fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
                 let backup = backup_dir.join(uuid::Uuid::new_v4().to_string());
                 fs::rename(old_storage, &backup)
-                    .map_err(|error| format!("could not back up old voicebank: {error}"))?;
+                    .map_err(|error| {
+                    tr!(
+                        "catalog.backup_failed",
+                        "could not back up old voicebank: {error}",
+                        error = error
+                    )
+                })?;
                 backup_path = Some(backup);
             }
             old_storage
                 .file_name()
-                .ok_or_else(|| "invalid old voicebank folder".to_owned())?
+                .ok_or_else(|| {
+                    tr!(
+                        "catalog.invalid_old_folder",
+                        "invalid old voicebank folder"
+                    )
+                })?
                 .to_string_lossy()
                 .into_owned()
         } else {
@@ -1741,7 +1978,11 @@ fn perform_install(
             if let (Some(backup), Some(old_storage)) = (backup_path.as_ref(), old_storage.as_ref()) {
                 let _ = fs::rename(backup, old_storage);
             }
-            return Err(format!("could not install voicebank: {error}"));
+            return Err(tr!(
+                "catalog.install_io_failed",
+                "could not install voicebank: {error}",
+                error = error
+            ));
         }
         if let Some(backup) = backup_path {
             let _ = fs::remove_dir_all(backup);
@@ -1749,7 +1990,7 @@ fn perform_install(
         let new_root = destination.join(inner_relative);
         let _ = sender.send(InstallMessage::Progress {
             key: key.clone(),
-            stage: "Installed".into(),
+            stage: tr!("catalog.stage_installed", "Installed"),
             progress: 1.,
         });
         Ok(InstallOutcome {
@@ -1782,11 +2023,13 @@ mod tests {
                 {"engine":"v6","id":"two","name":"Two","downloads":9,
                  "archive_url":"https://cdn.example/two.zip",
                  "archive":{"file":"../bad/two.zip","size":50}},
-                {"engine":"synthv","id":"missing","name":"Missing"}
+                {"engine":"synthv","id":"missing","name":"Missing"},
+                {"engine":"v7","id":"tagged","name":"Tagged","tags":["megpoid","  Vocaloid  "],
+                 "archive_url":"/api/v1/voices/v7/tagged/archive"}
             ]
         }"#;
         let voices = parse_catalog("https://freeloid.com/api/v1/voices", body).unwrap();
-        assert_eq!(voices.len(), 2);
+        assert_eq!(voices.len(), 3);
         assert_eq!(voices[0].id, "two");
         assert_eq!(voices[0].archive_url, "https://cdn.example/two.zip");
         assert_eq!(voices[0].archive_file, "two.zip");
@@ -1794,6 +2037,11 @@ mod tests {
         assert_eq!(voices[1].archive_url, "https://freeloid.com/api/v1/voices/utau/one/archive");
         assert_eq!(voices[1].revision, 2);
         assert_eq!(voices[1].archive_size, Some(123));
+        let tagged = voices.iter().find(|voice| voice.id == "tagged").unwrap();
+        assert_eq!(tagged.tags, vec!["megpoid", "Vocaloid"]);
+        assert!(tagged.matches_search("megpoid"));
+        assert!(tagged.matches_search("vocaloid"));
+        assert!(!tagged.matches_search("nonexistent"));
         assert_eq!(
             voices[1].icon_url.as_deref(),
             Some("https://freeloid.com/api/v1/voices/utau/one/icon?rev=2")
@@ -1835,7 +2083,15 @@ mod tests {
             #[cfg(test)]
             last_card_rect: None,
             #[cfg(test)]
+            last_close_rect: None,
+            #[cfg(test)]
+            last_refresh_rect: None,
+            #[cfg(test)]
+            last_engine_rects: Vec::new(),
+            #[cfg(test)]
             suppress_install_threads: false,
+            #[cfg(test)]
+            suppress_fetch_threads: true,
             last_prune_check: None,
         };
         catalog.installed.banks.insert(
@@ -1859,6 +2115,7 @@ mod tests {
                 archive_file: "one.zip".into(),
                 archive_size: None,
                 languages: Vec::new(),
+                tags: Vec::new(),
                 gender: None,
                 engine_version: None,
                 voicebank_version: None,
@@ -1874,6 +2131,7 @@ mod tests {
                 archive_file: "two.zip".into(),
                 archive_size: None,
                 languages: Vec::new(),
+                tags: Vec::new(),
                 gender: None,
                 engine_version: None,
                 voicebank_version: None,
@@ -1996,6 +2254,7 @@ mod window_tests {
                 archive_file: "one.zip".into(),
                 archive_size: None,
                 languages: Vec::new(),
+                tags: Vec::new(),
                 gender: None,
                 engine_version: None,
                 voicebank_version: None,
@@ -2027,7 +2286,11 @@ mod window_tests {
             last_action_rect: None,
             last_window_rect: None,
             last_card_rect: None,
+            last_close_rect: None,
+            last_refresh_rect: None,
+            last_engine_rects: Vec::new(),
             suppress_install_threads: true,
+            suppress_fetch_threads: true,
             last_prune_check: None,
         };
         catalog.picker_rect = Some(egui::Rect::from_min_size(
@@ -2035,6 +2298,107 @@ mod window_tests {
             egui::vec2(420., 500.),
         ));
         catalog
+    }
+
+    #[test]
+    fn catalog_height_is_fixed_regardless_of_voice_count() {
+        let ctx = egui::Context::default();
+        let logos = CatalogLogos::default();
+        let screen = egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(1200., 900.));
+        let render = |voice_count: usize, picker_height: f32| {
+            let mut catalog = catalog_with_voice();
+            catalog.picker_rect = Some(egui::Rect::from_min_size(
+                egui::pos2(20., 20.),
+                egui::vec2(420., picker_height),
+            ));
+            let template = catalog.voices[0].clone();
+            catalog.voices.clear();
+            for index in 0..voice_count {
+                let mut voice = template.clone();
+                voice.id = format!("voice-{index}");
+                voice.name = format!("Voice {index}");
+                catalog.voices.push(voice);
+            }
+            catalog.icon_failures.clear();
+            for index in 0..voice_count {
+                catalog.icon_failures.insert(format!("utau/voice-{index}"));
+            }
+            let mut status = String::new();
+            let mut rect = None;
+            for frame in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(frame as f64 / 60.),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    catalog.show_window(ui.ctx(), &mut status, &logos);
+                });
+                output.textures_delta.clear();
+                rect = catalog.last_window_rect;
+            }
+            rect.expect("window rect")
+        };
+        let small = render(1, 460.);
+        let large = render(30, 700.);
+        assert!(
+            (small.height() - large.height()).abs() < 0.5,
+            "height changed with content/picker: small={small:?} large={large:?}"
+        );
+        assert!(
+            (small.height() - 684.).abs() < 0.5,
+            "catalog height should match the 684px singer picker: {small:?}"
+        );
+    }
+
+    #[test]
+    fn header_buttons_are_right_aligned_and_hover_does_not_resize_window() {
+        let ctx = egui::Context::default();
+        let mut catalog = catalog_with_voice();
+        let mut status = String::new();
+        let logos = CatalogLogos::default();
+        let screen = egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(1200., 900.));
+        let mut frame_time = 0.0f64;
+        let mut frame = |catalog: &mut VoiceCatalog, events: Vec<egui::Event>| {
+            frame_time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(frame_time),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                catalog.show_window(ui.ctx(), &mut status, &logos);
+            });
+            output.textures_delta.clear();
+        };
+        frame(&mut catalog, Vec::new());
+        frame(&mut catalog, Vec::new());
+        let window = catalog.last_window_rect.expect("window rect");
+        let close = catalog.last_close_rect.expect("close button rect");
+        let refresh = catalog.last_refresh_rect.expect("refresh button rect");
+        assert!(
+            close.right() <= window.right() && close.right() >= window.right() - 32.,
+            "close button should sit near the right edge: window={window:?} close={close:?}"
+        );
+        assert!(
+            refresh.right() <= close.left() && refresh.right() >= close.left() - 16.,
+            "refresh button should sit next to close on the right: close={close:?} refresh={refresh:?}"
+        );
+        let engine = catalog.last_engine_rects[2];
+        assert!(
+            engine.right() <= window.right(),
+            "engine row should fit inside the window: window={window:?} engine={engine:?}"
+        );
+        let pos = engine.center();
+        frame(&mut catalog, vec![egui::Event::PointerMoved(pos)]);
+        frame(&mut catalog, vec![egui::Event::PointerMoved(pos)]);
+        let hovered = catalog.last_window_rect.expect("hovered window rect");
+        assert!(
+            (hovered.width() - window.width()).abs() < 0.5
+                && (hovered.height() - window.height()).abs() < 0.5,
+            "hovering engine buttons must not resize the window: before={window:?} after={hovered:?}"
+        );
     }
 
     #[test]
@@ -2120,6 +2484,20 @@ mod window_tests {
             (action.center().y - card.center().y).abs() <= 8.,
             "action button is vertically offset from card content: action={action:?} card={card:?}"
         );
+    }
+
+    #[test]
+    fn opening_catalog_always_starts_refresh() {
+        let mut catalog = catalog_with_voice();
+        catalog.loaded = true;
+        catalog.loading = false;
+        catalog.open_window();
+        assert!(catalog.loading);
+        assert!(catalog.manual_loading);
+        catalog.loading = false;
+        catalog.open_window();
+        assert!(catalog.loading);
+        assert!(catalog.manual_loading);
     }
 
     #[test]

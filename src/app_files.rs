@@ -1,4 +1,5 @@
 use super::*;
+use crate::{tr, trn};
 
 impl FreeloidApp {
     pub(super) fn open(&mut self) {
@@ -7,9 +8,15 @@ impl FreeloidApp {
             .flat_map(|format| format.extensions.iter().copied())
             .collect::<Vec<_>>();
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Supported project formats", &project_extensions)
-            .add_filter("Audio and video", AUDIO_VIDEO_EXTENSIONS)
-            .add_filter("All files", &["*"])
+            .add_filter(
+                tr!("dialog.supported_project_formats", "Supported project formats"),
+                &project_extensions,
+            )
+            .add_filter(
+                tr!("dialog.audio_and_video", "Audio and video"),
+                AUDIO_VIDEO_EXTENSIONS,
+            )
+            .add_filter(tr!("dialog.all_files", "All files"), &["*"])
             .pick_file()
         {
             self.open_or_import_path(&path);
@@ -18,7 +25,10 @@ impl FreeloidApp {
 
     pub(super) fn open_or_import_path(&mut self, path: &Path) {
         if self.file_load.is_some() {
-            self.status = "Wait for the current file to finish loading".into();
+            self.status = tr!(
+                "files.wait_loading",
+                "Wait for the current file to finish loading"
+            );
             return;
         }
         let path = path.to_path_buf();
@@ -29,9 +39,10 @@ impl FreeloidApp {
             let _ = sender.send((worker_path, result));
         });
         self.file_load = Some(receiver);
-        self.status = format!(
-            "Loading {}…",
-            path.file_name().unwrap_or_default().to_string_lossy()
+        self.status = tr!(
+            "files.loading",
+            "Loading {name}…",
+            name = path.file_name().unwrap_or_default().to_string_lossy()
         );
     }
 
@@ -41,7 +52,12 @@ impl FreeloidApp {
         }
         self.dropped_file_queue.extend(paths);
         self.drop_queue_active = true;
-        self.status = format!("Queued {} dropped file(s)", self.dropped_file_queue.len());
+        self.status = trn!(
+            "files.queued_dropped",
+            self.dropped_file_queue.len(),
+            "Queued {count} dropped file",
+            "Queued {count} dropped files"
+        );
     }
 
     pub(super) fn advance_drop_queue(&mut self) {
@@ -51,6 +67,7 @@ impl FreeloidApp {
             || self.voicebank_import.is_some()
             || self.synthv_import.is_some()
             || self.v6_import.is_some()
+            || self.v7_import.is_some()
         {
             return;
         }
@@ -68,6 +85,7 @@ impl FreeloidApp {
                 || self.voicebank_import.is_some()
                 || self.synthv_import.is_some()
                 || self.v6_import.is_some()
+                || self.v7_import.is_some()
             {
                 return;
             }
@@ -88,6 +106,8 @@ impl FreeloidApp {
         {
             if freeloid_engine_v6::archive_is_v6(&path) {
                 self.install_v6_voice(path);
+            } else if freeloid_engine_v7::archive_is_v7(&path) {
+                self.install_v7_voice(path);
             } else {
                 self.install_voicebank_zip(&path);
             }
@@ -130,14 +150,22 @@ impl FreeloidApp {
                 self.add_audio_file_loaded(path, duration_ms, waveform);
             }
             Ok((path, Err(error))) => {
-                self.status = format!("Could not load {}: {error}", path.display());
+                self.status = tr!(
+                    "files.could_not_load",
+                    "Could not load {path}: {error}",
+                    path = path.display(),
+                    error = error
+                );
             }
             Err(TryRecvError::Empty) => {
                 self.file_load = Some(receiver);
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
             Err(TryRecvError::Disconnected) => {
-                self.status = "File loading worker stopped unexpectedly".into();
+                self.status = tr!(
+                    "files.load_worker_stopped",
+                    "File loading worker stopped unexpectedly"
+                );
             }
         }
     }
@@ -145,8 +173,8 @@ impl FreeloidApp {
     pub(super) fn save(&mut self) {
         let path = self.file_path.clone().or_else(|| {
             rfd::FileDialog::new()
-                .set_file_name("Untitled.loid")
-                .add_filter("Freeloid project", &["loid"])
+                .set_file_name(tr!("dialog.untitled_project", "Untitled.loid"))
+                .add_filter(tr!("dialog.freeloid_project", "Freeloid project"), &["loid"])
                 .save_file()
         });
         if let Some(mut path) = path {
@@ -159,17 +187,29 @@ impl FreeloidApp {
                     self.window_file_name = path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| DEFAULT_DOCUMENT_FILE_NAME.into());
-                    self.status = "Project saved".into();
+                        .unwrap_or_else(|| {
+                            tr!("app.default_document_name", "New Project.loid")
+                        });
+                    self.status = tr!("files.project_saved", "Project saved");
                 }
-                Err(error) => self.status = format!("Could not save project: {error}"),
+                Err(error) => {
+                    self.status = tr!(
+                        "files.save_failed",
+                        "Could not save project: {error}",
+                        error = error
+                    )
+                }
             }
         }
     }
 
     pub(super) fn export_format(&mut self, extension: &str) {
         let Some(format) = crate::file_formats::format_for_extension(extension) else {
-            self.status = format!("No exporter is registered for .{extension}");
+            self.status = tr!(
+                "files.no_exporter",
+                "No exporter is registered for .{extension}",
+                extension = extension
+            );
             return;
         };
         let export_extension = format.extensions[0];
@@ -191,8 +231,22 @@ impl FreeloidApp {
         match crate::file_formats::export_for_extension(export_extension, &self.project)
             .and_then(|bytes| fs::write(&path, bytes).map_err(|error| error.to_string()))
         {
-            Ok(()) => self.status = format!("{} exported to {}", format.name, path.display()),
-            Err(error) => self.status = format!("Could not export {}: {error}", format.name),
+            Ok(()) => {
+                self.status = tr!(
+                    "files.exported_to",
+                    "{format} exported to {path}",
+                    format = format.name,
+                    path = path.display()
+                )
+            }
+            Err(error) => {
+                self.status = tr!(
+                    "files.export_failed",
+                    "Could not export {format}: {error}",
+                    format = format.name,
+                    error = error
+                )
+            }
         }
     }
 
@@ -206,7 +260,7 @@ impl FreeloidApp {
             .unwrap_or_else(|| "Freeloid-bounce.wav".into());
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(default_name)
-            .add_filter("WAV audio", &["wav"])
+            .add_filter(tr!("dialog.wav_audio", "WAV audio"), &["wav"])
             .save_file()
         {
             let mut path = path;
@@ -221,7 +275,7 @@ impl FreeloidApp {
         }
         let path = PathBuf::from(self.bounce_path_text.trim());
         if self.bounce_path_text.trim().is_empty() {
-            self.status = "Choose a WAV output path first".into();
+            self.status = tr!("bounce.choose_path_first", "Choose a WAV output path first");
             return;
         }
         let mut path = path;
@@ -233,7 +287,7 @@ impl FreeloidApp {
             .filter_map(|(index, selected)| selected.then_some(index))
             .collect::<HashSet<_>>();
         if selected_tracks.is_empty() {
-            self.status = "Select at least one track to bounce".into();
+            self.status = tr!("bounce.select_track_first", "Select at least one track to bounce");
             return;
         }
         let mut project = self.project.clone();
@@ -255,7 +309,7 @@ impl FreeloidApp {
             let _ = sender.send(BounceUpdate::Finished(result));
         });
         self.bounce_export = Some(receiver);
-        self.status = "Bouncing selected tracks…".into();
+        self.status = tr!("bounce.bouncing", "Bouncing selected tracks…");
     }
 
     pub(super) fn show_bounce_panel(&mut self, ui: &mut egui::Ui) {
@@ -269,13 +323,17 @@ impl FreeloidApp {
             .show(ui, |ui| {
                 ui.set_width(RIGHT_PANEL_WIDTH);
                 ui.horizontal(|ui| {
-                    ui.heading("Bounce to files");
-                    if ui.small_button("×").on_hover_text("Close panel").clicked() {
+                    ui.heading(tr!("bounce.title", "Bounce to files"));
+                    if ui
+                        .small_button("×")
+                        .on_hover_text(tr!("common.close_panel", "Close panel"))
+                        .clicked()
+                    {
                         close_bounce = true;
                     }
                 });
                 ui.separator();
-                ui.heading("Output file");
+                ui.heading(tr!("bounce.output_file", "Output file"));
                 ui.horizontal(|ui| {
                     let picker_width = 38.;
                     let field_width =
@@ -284,13 +342,13 @@ impl FreeloidApp {
                     ui.add_sized(
                         [field_width, 36.],
                         egui::TextEdit::singleline(&mut self.bounce_path_text)
-                            .hint_text("WAV output path")
+                            .hint_text(tr!("bounce.wav_output_path", "WAV output path"))
                             .background_color(Color32::from_rgb(9, 10, 12)),
                     );
                     if controls::folder_icon_button(
                         ui,
                         Vec2::new(picker_width, 36.),
-                        "Choose output file",
+                        &tr!("bounce.choose_output_file", "Choose output file"),
                     )
                     .clicked()
                     {
@@ -299,11 +357,11 @@ impl FreeloidApp {
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.heading("Tracks in mix");
-                    if ui.small_button("All").clicked() {
+                    ui.heading(tr!("bounce.tracks_in_mix", "Tracks in mix"));
+                    if ui.small_button(tr!("common.all", "All")).clicked() {
                         self.bounce_track_selection.fill(true);
                     }
-                    if ui.small_button("None").clicked() {
+                    if ui.small_button(tr!("common.none", "None")).clicked() {
                         self.bounce_track_selection.fill(false);
                     }
                 });
@@ -312,7 +370,11 @@ impl FreeloidApp {
                     .show(ui, |ui| {
                         for (index, track) in self.project.tracks.iter().enumerate() {
                             let name = if track.name.trim().is_empty() {
-                                format!("Track {}", index + 1)
+                                tr!(
+                                    "common.track_number",
+                                    "Track {number}",
+                                    number = index + 1
+                                )
                             } else {
                                 track.name.clone()
                             };
@@ -326,8 +388,14 @@ impl FreeloidApp {
                             .show_percentage()
                             .animate(true),
                     );
-                    ui.small("Rendering phrases and writing the WAV mix…");
-                    ui.small("Cached phrases advance as soon as they are reused.");
+                    ui.small(tr!(
+                        "bounce.rendering",
+                        "Rendering phrases and writing the WAV mix…"
+                    ));
+                    ui.small(tr!(
+                        "bounce.cached_phrases",
+                        "Cached phrases advance as soon as they are reused."
+                    ));
                 }
                 let selected_count = self
                     .bounce_track_selection
@@ -338,7 +406,11 @@ impl FreeloidApp {
                     if ui
                         .add_sized(
                             [ui.available_width(), 40.],
-                            egui::Button::new(format!("Export one WAV · {selected_count} tracks")),
+                            egui::Button::new(tr!(
+                                "bounce.export_button",
+                                "Export one WAV · {count} tracks",
+                                count = selected_count
+                            )),
                         )
                         .clicked()
                     {
@@ -356,12 +428,8 @@ impl FreeloidApp {
             return;
         };
         let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-        let label =
-            if extension.eq_ignore_ascii_case("mid") || extension.eq_ignore_ascii_case("midi") {
-                "MIDI"
-            } else {
-                "project"
-            };
+        let is_midi =
+            extension.eq_ignore_ascii_case("mid") || extension.eq_ignore_ascii_case("midi");
         let imported_count = imported.tracks.len();
         self.audio.stop();
         self.playing = false;
@@ -372,11 +440,14 @@ impl FreeloidApp {
             self.window_file_name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| DEFAULT_DOCUMENT_FILE_NAME.into());
+                .unwrap_or_else(|| {
+                            tr!("app.default_document_name", "New Project.loid")
+                        });
             self.reset_document();
             self.refresh_voicebanks();
             self.scan_synthv_banks();
             self.scan_v6_banks();
+            self.scan_v7_banks();
             self.selected_track = 0;
             self.selected_part = 0;
             self.selected_note = None;
@@ -391,16 +462,26 @@ impl FreeloidApp {
             self.selected_notes.clear();
             self.open_part(self.selected_track, 0);
         }
-        self.status = format!(
-            "{} {} {} tracks",
-            if open_as_new_project {
-                "Opened"
-            } else {
-                "Added"
-            },
-            imported_count,
-            if label == "MIDI" { "MIDI" } else { "imported" }
-        );
+        let action = if open_as_new_project {
+            tr!("files.import_opened", "Opened")
+        } else {
+            tr!("files.import_added", "Added")
+        };
+        self.status = if is_midi {
+            tr!(
+                "files.import_summary_midi",
+                "{action} {count} MIDI tracks",
+                action = action,
+                count = imported_count
+            )
+        } else {
+            tr!(
+                "files.import_summary_project",
+                "{action} {count} imported tracks",
+                action = action,
+                count = imported_count
+            )
+        };
         if open_as_new_project && let Some(name) = path.file_stem() {
             self.project.name = name.to_string_lossy().into_owned();
         }
@@ -413,12 +494,18 @@ impl FreeloidApp {
         if self.v6_banks_scanned {
             self.resolve_project_v6();
         }
+        if self.v7_banks_scanned {
+            self.resolve_project_v7();
+        }
     }
 
     pub(super) fn import_audio(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Audio and video", AUDIO_VIDEO_EXTENSIONS)
-            .add_filter("All files", &["*"])
+            .add_filter(
+                tr!("dialog.audio_and_video", "Audio and video"),
+                AUDIO_VIDEO_EXTENSIONS,
+            )
+            .add_filter(tr!("dialog.all_files", "All files"), &["*"])
             .pick_file()
         else {
             return;
@@ -437,12 +524,19 @@ impl FreeloidApp {
         let end = axis.tick(axis.ms(start as f64) + duration_ms).round() as i32;
         self.snapshot();
         let track_number = self.project.tracks.len() + 1;
-        let mut track = Track::new(format!("Track {track_number}"), Vec::new());
+        let mut track = Track::new(
+            tr!(
+                "common.track_number",
+                "Track {number}",
+                number = track_number
+            ),
+            Vec::new(),
+        );
         track.audio_parts.push(model::AudioPart {
             name: path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Audio".into()),
+                .unwrap_or_else(|| tr!("files.audio_fallback_name", "Audio")),
             path: path.to_string_lossy().into_owned(),
             position: start,
             duration: (end - start).max(1),
@@ -458,6 +552,10 @@ impl FreeloidApp {
         self.selected_track = track_number - 1;
         self.selected_audio = Some(0);
         self.arrangement_view.focused = true;
-        self.status = format!("Imported audio part {}", 1);
+        self.status = tr!(
+            "files.imported_audio_part",
+            "Imported audio part {number}",
+            number = 1
+        );
     }
 }

@@ -55,6 +55,7 @@ Explore downloads, engine progress, and project news at **[freeloid.com](https:/
 | <img src="assets/utau.png" width="32" height="32" alt="UTAU icon"> **UTAU** | `utau` | Rust UTAU / WORLD / worldline renderer. Loads UTAU voicebanks (`character.txt` / `character.yaml`, `oto.ini`, aliases, colors), supports Default, Japanese VCV, CVVC, and Presamp phonemizers, UTAU expression flags, phrase rendering, and bounded LRU caches. |
 | <img src="assets/synthv.png" width="32" height="32" alt="Synthesizer V icon"> **Synthesizer V** | `synthv` | Embedded in-process SynthV runtime (DNNI voice models). Imports `.svpk` voicebanks, renders phrases with neural networks and vocoder, supports lyric/phoneme languages from the loaded voice, auto language detection, style weights, acoustic/pitch seeds, model identity, and voice settings. |
 | <img src="assets/v6.png" width="32" height="32" alt="VOCALOID6 icon"> **VOCALOID6** | `v6` | In-process Rust port of the OpenV6 renderer. Imports VOCALOID6 voicebank ZIP packages (`v6.yaml`, `bank.json`, `.vtb2`, `.vpit`, `.vtmg`), supports Japanese / English / Chinese, speaker selection, AI parameters, vibrato, breaths, and runtime AVX2/FMA dispatch with a scalar fallback. |
+| <img src="assets/v6.png" width="32" height="32" alt="VOCALOID7 icon"> **VOCALOID7** | `v7` | In-process Rust port of the OpenV7 renderer. Imports clean VOCALOID7 voicebank ZIP packages (`.vmanifest`, `.vtb2`, `.vpit`, optional `VOCALOID7.vtmg`), supports voice types/styles, speaker rows, languages, AI note parameters, vibrato, and the VOCALOID7 acoustic/vocoder stack. |
 
 Shared engine infrastructure:
 
@@ -252,6 +253,7 @@ Development and test profiles disable debug info and incremental compilation via
 │   ├── utau/              # UTAU / WORLD voicebank engine
 │   ├── synthv/             # Embedded Synthesizer V runtime
 │   ├── v6/                 # Embedded VOCALOID6 runtime
+│   ├── v7/                 # Embedded VOCALOID7 runtime
 │   └── g2p/                # Shared English G2P model and language helpers
 ├── assets/                 # Logos, icons, UI font, embedded assets
 ├── vendor/winit/           # Patched winit dependency

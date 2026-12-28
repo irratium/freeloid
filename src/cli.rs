@@ -1,4 +1,5 @@
 use crate::engine::{self, ENGINES, EngineDescriptor, VoiceAssignment};
+use crate::tr;
 use crate::file_formats::{self, LoadedFile};
 use crate::model::Track;
 use freeloid_engine_api::VoiceChoice;
@@ -30,7 +31,12 @@ pub fn run_if_requested() -> Option<i32> {
         }
         "--render" | "--render-ustx" => run_render(&rest),
         "--list-voices" => run_list_voices(&rest),
-        _ => Err(format!("Unknown option: {first_text}\n{}", usage_hint())),
+        _ => Err(tr!(
+                "cli.unknown_option",
+                "Unknown option: {option}\n{usage}",
+                option = first_text,
+                usage = usage_hint()
+            )),
     };
     match result {
         Ok(()) => Some(0),
@@ -56,8 +62,8 @@ fn attach_parent_console() {
 #[cfg(not(target_os = "windows"))]
 fn attach_parent_console() {}
 
-fn usage_hint() -> &'static str {
-    "Run `freeloid --help` for usage."
+fn usage_hint() -> String {
+    tr!("cli.usage_hint", "Run `freeloid --help` for usage.")
 }
 
 struct RenderArgs {
@@ -80,9 +86,10 @@ fn parse_render_args(rest: &[OsString]) -> Result<RenderArgs, String> {
         .all(|argument| !argument.to_string_lossy().starts_with('-'));
     if legacy {
         if rest.len() != 3 && rest.len() != 4 {
-            return Err(format!(
-                "Expected 3 or 4 positional arguments.\n{}",
-                usage_hint()
+            return Err(tr!(
+                "cli.expected_args",
+                "Expected 3 or 4 positional arguments.\n{usage}",
+                usage = usage_hint()
             ));
         }
         let project = PathBuf::from(rest[0].clone());
@@ -153,10 +160,22 @@ fn parse_render_args(rest: &[OsString]) -> Result<RenderArgs, String> {
                         name,
                     )?)?);
                 }
-                _ => return Err(format!("Unknown option: --{name}\n{}", usage_hint())),
+                _ => {
+                    return Err(tr!(
+                        "cli.unknown_option",
+                        "Unknown option: {option}\n{usage}",
+                        option = format!("--{name}"),
+                        usage = usage_hint()
+                    ));
+                }
             }
         } else if positional_project.is_some() {
-            return Err(format!("Unexpected argument: {text}\n{}", usage_hint()));
+            return Err(tr!(
+                "cli.unexpected_arg",
+                "Unexpected argument: {arg}\n{usage}",
+                arg = text,
+                usage = usage_hint()
+            ));
         } else {
             positional_project = Some(argument.clone());
         }
@@ -165,9 +184,21 @@ fn parse_render_args(rest: &[OsString]) -> Result<RenderArgs, String> {
 
     let project = project
         .or_else(|| positional_project.map(PathBuf::from))
-        .ok_or_else(|| format!("Missing --project.\n{}", usage_hint()))?;
+        .ok_or_else(|| {
+            tr!(
+                "cli.missing_project",
+                "Missing --project.\n{usage}",
+                usage = usage_hint()
+            )
+        })?;
     let output =
-        output.ok_or_else(|| format!("Missing --output.\n{}", usage_hint()))?;
+        output.ok_or_else(|| {
+        tr!(
+            "cli.missing_output",
+            "Missing --output.\n{usage}",
+            usage = usage_hint()
+        )
+    })?;
     Ok(RenderArgs {
         project,
         output,
@@ -190,42 +221,67 @@ fn option_value(
     *index += 1;
     rest.get(*index)
         .cloned()
-        .ok_or_else(|| format!("Option --{option} requires a value.\n{}", usage_hint()))
+        .ok_or_else(|| {
+            tr!(
+                "cli.option_requires_value",
+                "Option --{option} requires a value.\n{usage}",
+                option = option,
+                usage = usage_hint()
+            )
+        })
 }
 
 fn parse_track(value: &OsString) -> Result<usize, String> {
     let text = value
         .to_str()
-        .ok_or_else(|| "Invalid track number".to_owned())?;
+        .ok_or_else(|| tr!("cli.invalid_track_number", "Invalid track number"))?;
     let track = text
         .parse::<usize>()
-        .map_err(|_| format!("Invalid track number: {text}"))?;
+        .map_err(|_| {
+            tr!(
+                "cli.invalid_track_number_value",
+                "Invalid track number: {text}",
+                text = text
+            )
+        })?;
     if track == 0 {
-        return Err("Track number starts at 1".into());
+        return Err(tr!(
+            "cli.track_starts_at_one",
+            "Track number starts at 1"
+        ));
     }
     Ok(track)
 }
 
 fn render(args: RenderArgs) -> Result<(), String> {
     let mut project = match file_formats::load_file(&args.project)
-        .map_err(|error| format!("Could not load project {}: {error}", args.project.display()))?
+        .map_err(|error| {
+            tr!(
+                "cli.load_project_failed",
+                "Could not load project {path}: {error}",
+                path = args.project.display(),
+                error = error
+            )
+        })?
     {
         LoadedFile::Project(project) => project,
         LoadedFile::Audio { .. } => {
-            return Err(format!(
-                "{} is an audio file, not a project",
-                args.project.display()
+            return Err(tr!(
+                "cli.audio_not_project",
+                "{path} is an audio file, not a project",
+                path = args.project.display()
             ));
         }
     };
     if project.tracks.is_empty() {
-        return Err("Project has no tracks".into());
+        return Err(tr!("cli.no_tracks", "Project has no tracks"));
     }
     if let Some(track_number) = args.track {
         if track_number > project.tracks.len() {
-            return Err(format!(
-                "Track number must be between 1 and {}",
-                project.tracks.len()
+            return Err(tr!(
+                "cli.track_range",
+                "Track number must be between 1 and {max}",
+                max = project.tracks.len()
             ));
         }
         let selected = project.tracks.remove(track_number - 1);
@@ -239,7 +295,10 @@ fn render(args: RenderArgs) -> Result<(), String> {
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     if voice_track_indices.is_empty() {
-        return Err("Project has no notes to render".into());
+        return Err(tr!(
+            "cli.no_notes",
+            "Project has no notes to render"
+        ));
     }
     let engine_filter = args
         .engine
@@ -265,20 +324,23 @@ fn render(args: RenderArgs) -> Result<(), String> {
                     Some(engine_id) => engine_id,
                     None => engine::find(&project.tracks[index].engine_id)
                         .ok_or_else(|| {
-                            format!(
-                                "Track \"{}\" uses an unavailable engine: {}",
-                                project.tracks[index].name, project.tracks[index].engine_id
+                            tr!(
+                                "cli.track_unavailable_engine",
+                                "Track \"{track}\" uses an unavailable engine: {engine}",
+                                track = project.tracks[index].name,
+                                engine = project.tracks[index].engine_id
                             )
                         })?
                         .id,
                 };
                 let voice = resolve_track_voice(&project.tracks[index], engine_id)?
                     .ok_or_else(|| {
-                        format!(
-                            "Track \"{}\" has no installed {} voice matching {}. Pass --voice <name>.",
-                            project.tracks[index].name,
-                            engine_display_name(engine_id),
-                            describe_track_voice(&project.tracks[index])
+                        tr!(
+                            "cli.track_no_voice",
+                            "Track \"{track}\" has no installed {engine} voice matching {voice}. Pass --voice <name>.",
+                            track = project.tracks[index].name,
+                            engine = engine_display_name(engine_id),
+                            voice = describe_track_voice(&project.tracks[index])
                         )
                     })?;
                 apply_voice_to_track(&mut project.tracks[index], &voice)?;
@@ -297,19 +359,25 @@ fn render(args: RenderArgs) -> Result<(), String> {
         .filter(|parent| !parent.as_os_str().is_empty())
     {
         fs::create_dir_all(parent).map_err(|error| {
-            format!(
-                "Could not create output directory {}: {error}",
-                parent.display()
+            tr!(
+                "cli.create_output_dir_failed",
+                "Could not create output directory {path}: {error}",
+                path = parent.display(),
+                error = error
             )
         })?;
     }
     if let Some(voice) = selected_voice {
-        eprintln!("Voice: {voice}");
+        eprintln!("{}", tr!("cli.voice_line", "Voice: {voice}", voice = voice));
     }
     eprintln!(
-        "Rendering {} → {}",
-        args.project.display(),
-        args.output.display()
+        "{}",
+        tr!(
+            "cli.rendering_line",
+            "Rendering {project} → {output}",
+            project = args.project.display(),
+            output = args.output.display()
+        )
     );
     let mut last_percent = 0u8;
     crate::audio::export_wav_with_progress(&project, &args.output, |progress| {
@@ -319,8 +387,21 @@ fn render(args: RenderArgs) -> Result<(), String> {
             eprintln!("  {percent}%");
         }
     })
-    .map_err(|error| format!("Render failed: {error}"))?;
-    eprintln!("Saved {}", args.output.display());
+    .map_err(|error| {
+        tr!(
+            "cli.render_failed",
+            "Render failed: {error}",
+            error = error
+        )
+    })?;
+    eprintln!(
+        "{}",
+        tr!(
+            "cli.saved",
+            "Saved {path}",
+            path = args.output.display()
+        )
+    );
     Ok(())
 }
 
@@ -354,7 +435,7 @@ fn describe_track_voice(track: &Track) -> String {
         }
     }
     if names.is_empty() {
-        "(no voice name)".into()
+        tr!("cli.no_voice_name", "(no voice name)")
     } else {
         names
             .iter()
@@ -400,9 +481,10 @@ fn normalize_identity(value: &str) -> String {
 fn resolve_engine_id(query: &str) -> Result<&'static str, String> {
     let needle = normalize_identity(query);
     if needle.is_empty() {
-        return Err(format!(
-            "Engine name is empty. Available engines: {}",
-            available_engines()
+        return Err(tr!(
+            "cli.empty_engine_name",
+            "Engine name is empty. Available engines: {engines}",
+            engines = available_engines()
         ));
     }
     let matches = |exact: bool| {
@@ -424,21 +506,27 @@ fn resolve_engine_id(query: &str) -> Result<&'static str, String> {
         return Ok(exact[0].id);
     }
     if exact.len() > 1 {
-        return Err(format!(
-            "Engine \"{query}\" is ambiguous. Available engines: {}",
-            available_engines()
+        return Err(tr!(
+            "cli.ambiguous_engine",
+            "Engine \"{query}\" is ambiguous. Available engines: {engines}",
+            query = query,
+            engines = available_engines()
         ));
     }
     let partial = matches(false);
     match partial.len() {
         1 => Ok(partial[0].id),
-        0 => Err(format!(
-            "Unknown engine \"{query}\". Available engines: {}",
-            available_engines()
+        0 => Err(tr!(
+            "cli.unknown_engine",
+            "Unknown engine \"{query}\". Available engines: {engines}",
+            query = query,
+            engines = available_engines()
         )),
-        _ => Err(format!(
-            "Engine \"{query}\" is ambiguous. Available engines: {}",
-            available_engines()
+        _ => Err(tr!(
+            "cli.ambiguous_engine",
+            "Engine \"{query}\" is ambiguous. Available engines: {engines}",
+            query = query,
+            engines = available_engines()
         )),
     }
 }
@@ -525,25 +613,38 @@ fn resolve_voice(
 ) -> Result<ResolvedVoice, String> {
     let query = query.trim();
     if query.is_empty() {
-        return Err("Voice name or path is empty".into());
+        return Err(tr!(
+            "cli.empty_voice_query",
+            "Voice name or path is empty"
+        ));
     }
     let path = Path::new(query);
     if path.exists() {
         return resolve_voice_from_path(engine_filter, path)?.ok_or_else(|| {
-            format!(
-                "No installed {} voice was found at {}",
-                engine_filter.map_or("", engine_display_name),
-                path.display()
+            tr!(
+                "cli.no_voice_at_path",
+                "No installed {engine} voice was found at {path}",
+                engine = engine_filter.map_or("", engine_display_name),
+                path = path.display()
             )
         });
     }
     resolve_voice_by_name(engine_filter, query)?.ok_or_else(|| {
         let scope = engine_filter.map_or_else(
-            || "installed voice".to_owned(),
-            |id| format!("installed {} voice", engine_display_name(id)),
+            || tr!("cli.installed_voice_scope", "installed voice"),
+            |id| {
+                tr!(
+                    "cli.installed_engine_voice_scope",
+                    "installed {engine} voice",
+                    engine = engine_display_name(id)
+                )
+            },
         );
-        format!(
-            "No {scope} matches \"{query}\". Run `freeloid --list-voices` to see installed voices."
+        tr!(
+            "cli.no_voice_matches",
+            "No {scope} matches \"{query}\". Run `freeloid --list-voices` to see installed voices.",
+            scope = scope,
+            query = query
         )
     })
 }
@@ -601,23 +702,37 @@ fn engines_for(engine_filter: Option<&'static str>) -> Result<Vec<&'static Engin
     match engine_filter {
         Some(engine_id) => Ok(vec![
             engine::find(engine_id)
-                .ok_or_else(|| format!("Voice engine is not installed: {engine_id}"))?,
+                .ok_or_else(|| {
+                tr!(
+                    "app.engine_not_installed",
+                    "Voice engine is not installed: {engine_id}",
+                    engine_id = engine_id
+                )
+            })?,
         ]),
         None => Ok(ENGINES.iter().collect()),
     }
 }
 
 fn ambiguous_voice_error(query: &str, matches: &[(&EngineDescriptor, VoiceChoice)]) -> String {
-    let mut message = format!("Voice \"{query}\" is ambiguous. Matches:");
+    let mut message = tr!(
+        "cli.voice_ambiguous",
+        "Voice \"{query}\" is ambiguous. Matches:",
+        query = query
+    );
     for (engine, choice) in matches {
-        message.push_str(&format!(
-            "\n  {}: {} — {}",
-            engine.name,
-            choice.name,
-            choice.root_path.display()
+        message.push_str(&tr!(
+            "cli.match_line",
+            "\n  {engine}: {name} — {path}",
+            engine = engine.name,
+            name = choice.name,
+            path = choice.root_path.display()
         ));
     }
-    message.push_str("\nPass --engine or a more specific voice name/path.");
+    message.push_str(&tr!(
+            "cli.pass_engine_voice_hint",
+            "\nPass --engine or a more specific voice name/path."
+        ));
     message
 }
 
@@ -663,16 +778,24 @@ fn resolve_voice_from_path(
         0 => Ok(None),
         1 => Ok(matches.into_iter().next()),
         _ => {
-            let mut message = format!("Voice path \"{}\" is ambiguous. Matches:", path.display());
+            let mut message = tr!(
+            "cli.voice_path_ambiguous",
+            "Voice path \"{path}\" is ambiguous. Matches:",
+            path = path.display()
+        );
             for voice in &matches {
-                message.push_str(&format!(
-                    "\n  {}: {} — {}",
-                    engine_display_name(voice.engine_id),
-                    voice.name,
-                    voice.root_path.display()
+                message.push_str(&tr!(
+                    "cli.match_line",
+                    "\n  {engine}: {name} — {path}",
+                    engine = engine_display_name(voice.engine_id),
+                    name = voice.name,
+                    path = voice.root_path.display()
                 ));
             }
-            message.push_str("\nPass --engine or a more specific path.");
+            message.push_str(&tr!(
+                "cli.pass_engine_path_hint",
+                "\nPass --engine or a more specific path."
+            ));
             Err(message)
         }
     }
@@ -763,7 +886,10 @@ fn run_list_voices(rest: &[OsString]) -> Result<(), String> {
             match name {
                 "engine" => {
                     if engine.is_some() {
-                        return Err("Option --engine was given more than once".into());
+                        return Err(tr!(
+                            "cli.engine_given_twice",
+                            "Option --engine was given more than once"
+                        ));
                     }
                     engine = Some(
                         option_value(rest, &mut index, inline, name)?
@@ -771,12 +897,27 @@ fn run_list_voices(rest: &[OsString]) -> Result<(), String> {
                             .into_owned(),
                     );
                 }
-                _ => return Err(format!("Unknown option: --{name}\n{}", usage_hint())),
+                _ => {
+                    return Err(tr!(
+                        "cli.unknown_option",
+                        "Unknown option: {option}\n{usage}",
+                        option = format!("--{name}"),
+                        usage = usage_hint()
+                    ));
+                }
             }
         } else if text.starts_with('-') {
-            return Err(format!("Unknown option: {text}\n{}", usage_hint()));
+            return Err(tr!(
+                "cli.unknown_option",
+                "Unknown option: {option}\n{usage}",
+                option = text,
+                usage = usage_hint()
+            ));
         } else if engine.is_some() {
-            return Err("Engine was specified more than once".into());
+            return Err(tr!(
+                "cli.engine_specified_twice",
+                "Engine was specified more than once"
+            ));
         } else {
             engine = Some(text.into_owned());
         }
@@ -795,7 +936,14 @@ fn run_list_voices(rest: &[OsString]) -> Result<(), String> {
         println!("{} ({})", descriptor.name, descriptor.id);
         let mut voices = installed_voices(descriptor.id)?;
         if voices.is_empty() {
-            println!("  (none installed in {})", installed_root.display());
+            println!(
+                "{}",
+                tr!(
+                    "cli.none_installed",
+                    "  (none installed in {path})",
+                    path = installed_root.display()
+                )
+            );
             continue;
         }
         voices.sort_by_key(|voice| voice.name.to_lowercase());
@@ -832,24 +980,73 @@ fn print_help() {
         .collect::<Vec<_>>()
         .join(", ");
     println!("Freeloid {}\n", env!("FREELOID_VERSION"));
-    println!("Usage:");
+    println!("{}", tr!("cli.help.usage", "Usage:"));
     println!("  freeloid --render --project <FILE> --output <WAV> [options]");
     println!("  freeloid --render <FILE> <VOICEBANK> <WAV> [TRACK]");
     println!("  freeloid --list-voices [--engine <ENGINE>]");
     println!("  freeloid --help");
     println!("  freeloid --version\n");
-    println!("Render options:");
-    println!("  --project <FILE>     Project file in any supported format");
-    println!("  --output <WAV>       Output WAV path");
-    println!("  --engine <ENGINE>    Voice engine id or name: {engine_list}");
-    println!("  --voice <VOICE>      Installed voice name, folder name, or path to a voice folder/model");
-    println!("  --voicebank <VOICE>  Alias for --voice");
-    println!("  --track <N>          Render only the 1-based track number\n");
-    println!("When --voice is omitted, voices are resolved from the project's saved singer names.");
-    println!("Legacy positional form resolves the voicebank from its path or name (--render-ustx is accepted as an alias).\n");
-    println!("Supported project formats:");
+    println!("{}", tr!("cli.help.render_options", "Render options:"));
+    println!(
+        "{}",
+        tr!(
+            "cli.help.project",
+            "  --project <FILE>     Project file in any supported format"
+        )
+    );
+    println!(
+        "{}",
+        tr!("cli.help.output", "  --output <WAV>       Output WAV path")
+    );
+    println!(
+        "{}",
+        tr!(
+            "cli.help.engine",
+            "  --engine <ENGINE>    Voice engine id or name: {engines}",
+            engines = engine_list
+        )
+    );
+    println!(
+        "{}",
+        tr!(
+            "cli.help.voice",
+            "  --voice <VOICE>      Installed voice name, folder name, or path to a voice folder/model"
+        )
+    );
+    println!(
+        "{}",
+        tr!(
+            "cli.help.voicebank",
+            "  --voicebank <VOICE>  Alias for --voice"
+        )
+    );
+    println!(
+        "{}",
+        tr!(
+            "cli.help.track",
+            "  --track <N>          Render only the 1-based track number"
+        )
+    );
+    println!(
+        "{}",
+        tr!(
+            "cli.help.notes",
+            "When --voice is omitted, voices are resolved from the project's saved singer names."
+        )
+    );
+    println!(
+        "{}",
+        tr!(
+            "cli.help.legacy",
+            "Legacy positional form resolves the voicebank from its path or name (--render-ustx is accepted as an alias)."
+        )
+    );
+    println!(
+        "{}",
+        tr!("cli.help.formats", "Supported project formats:")
+    );
     println!("  {format_list}\n");
-    println!("Examples:");
+    println!("{}", tr!("cli.help.examples", "Examples:"));
     println!("  freeloid --render --engine <engine> --voice <voice> --project <project> --output out.wav");
     println!("  freeloid --render --project <project> --output out.wav --track 2");
     println!("  freeloid --list-voices --engine <engine>");

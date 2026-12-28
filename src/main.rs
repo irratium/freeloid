@@ -11,6 +11,7 @@ mod cli;
 mod controls;
 mod engine;
 mod file_formats;
+mod i18n;
 mod model;
 mod piano;
 mod platform;
@@ -46,12 +47,12 @@ use std::{
 };
 use uuid::Uuid;
 
-const DEFAULT_DOCUMENT_FILE_NAME: &str = "New Project.loid";
 const AUDIO_VIDEO_EXTENSIONS: &[&str] = &[
     "wav", "wave", "mp1", "mp2", "mp3", "ogg", "oga", "flac", "aac", "m4a", "mp4", "aiff", "aif",
     "caf", "webm", "mkv", "mov", "m4v",
 ];
 const RIGHT_PANEL_WIDTH: f32 = 320.0;
+pub(crate) const SINGER_PICKER_WINDOW_HEIGHT: f32 = 684.0;
 
 fn accent_primary() -> Color32 {
     Color32::from_rgb(0xE2, 0x2F, 0x4C)
@@ -214,6 +215,10 @@ struct FreeloidApp {
     v6_import_started: Option<Instant>,
     v6_import_result: Option<Result<PathBuf, String>>,
     v6_import_progress: f32,
+    v7_import: Option<Receiver<V7ImportMessage>>,
+    v7_import_started: Option<Instant>,
+    v7_import_result: Option<Result<PathBuf, String>>,
+    v7_import_progress: f32,
     synthv_render: Option<Receiver<SynthVRenderMessage>>,
     updates: updates::UpdateChecker,
     voice_catalog: voice_catalog::VoiceCatalog,
@@ -233,6 +238,7 @@ struct FreeloidApp {
     utau_logo: Option<egui::TextureHandle>,
     synthv_logo: Option<egui::TextureHandle>,
     vocaloid6_logo: Option<egui::TextureHandle>,
+    vocaloid7_logo: Option<egui::TextureHandle>,
     fallback_logo: Option<egui::TextureHandle>,
     synthv_banks: Vec<SynthVBank>,
     synthv_banks_scanned: bool,
@@ -240,6 +246,9 @@ struct FreeloidApp {
     v6_banks: Vec<V6Bank>,
     v6_banks_scanned: bool,
     v6_bank_scan: Option<Receiver<Vec<V6Bank>>>,
+    v7_banks: Vec<V7Bank>,
+    v7_banks_scanned: bool,
+    v7_bank_scan: Option<Receiver<Vec<V7Bank>>>,
     voice_settings: HashMap<String, freeloid_engine_api::EngineVoiceSettings>,
     voice_settings_scan: Option<
         Receiver<(
@@ -274,6 +283,7 @@ struct FreeloidApp {
 
 type SynthVBank = freeloid_engine_synthv::VoiceBank;
 type V6Bank = freeloid_engine_v6::VoiceBank;
+type V7Bank = freeloid_engine_v7::VoiceBank;
 
 enum BounceUpdate {
     Progress(f32),
@@ -294,6 +304,10 @@ fn sort_v6_banks(banks: &mut [V6Bank]) {
     banks.sort_by_key(|bank| bank_install_time(&bank.root));
 }
 
+fn sort_v7_banks(banks: &mut [V7Bank]) {
+    banks.sort_by_key(|bank| bank_install_time(&bank.root));
+}
+
 fn open_folder_in_file_manager(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let mut command = std::process::Command::new("xdg-open");
@@ -302,7 +316,10 @@ fn open_folder_in_file_manager(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut command = std::process::Command::new("explorer");
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    return Err("Opening folders is not supported on this platform".into());
+    return Err(tr!(
+        "app.open_folder_unsupported",
+        "Opening folders is not supported on this platform"
+    ));
 
     command
         .arg(path)
@@ -335,6 +352,10 @@ enum SynthVImportMessage {
 }
 
 enum V6ImportMessage {
+    Finished(Result<PathBuf, String>),
+}
+
+enum V7ImportMessage {
     Finished(Result<PathBuf, String>),
 }
 
@@ -374,10 +395,13 @@ impl Default for FreeloidApp {
             audio: audio::AudioEngine::default(),
             project: Project::demo(),
             file_path: None,
-            window_file_name: DEFAULT_DOCUMENT_FILE_NAME.into(),
+            window_file_name: tr!("app.default_document_name", "New Project.loid"),
             pending_project_import: None,
             single_instance: None,
-            status: "Create a track or select a singer for an existing track".into(),
+            status: tr!(
+                "app.initial_status",
+                "Create a track or select a singer for an existing track"
+            ),
             playing: false,
             playhead: 0.0,
             selected_track: 0,
@@ -427,6 +451,10 @@ impl Default for FreeloidApp {
             v6_import_started: None,
             v6_import_result: None,
             v6_import_progress: 0.,
+            v7_import: None,
+            v7_import_started: None,
+            v7_import_result: None,
+            v7_import_progress: 0.,
             synthv_render: None,
             updates: updates::UpdateChecker::default(),
             voice_catalog: voice_catalog::VoiceCatalog::default(),
@@ -446,6 +474,7 @@ impl Default for FreeloidApp {
             utau_logo: None,
             synthv_logo: None,
             vocaloid6_logo: None,
+            vocaloid7_logo: None,
             fallback_logo: None,
             synthv_banks: Vec::new(),
             synthv_banks_scanned: false,
@@ -453,6 +482,9 @@ impl Default for FreeloidApp {
             v6_banks: Vec::new(),
             v6_banks_scanned: false,
             v6_bank_scan: None,
+            v7_banks: Vec::new(),
+            v7_banks_scanned: false,
+            v7_bank_scan: None,
             voice_settings: HashMap::new(),
             voice_settings_scan: None,
             selected_voicebank: None,
@@ -494,6 +526,9 @@ impl FreeloidApp {
             }
             Ok(engine::Backend::V6) if self.v6_banks_scanned => {
                 self.resolve_project_v6();
+            }
+            Ok(engine::Backend::V7) if self.v7_banks_scanned => {
+                self.resolve_project_v7();
             }
             _ => {}
         }
@@ -548,6 +583,10 @@ impl FreeloidApp {
                 self.v6_bank_scan = None;
                 self.v6_banks_scanned = false;
             }
+            model::V7_ENGINE_ID => {
+                self.v7_bank_scan = None;
+                self.v7_banks_scanned = false;
+            }
             _ => {}
         }
     }
@@ -571,9 +610,9 @@ impl FreeloidApp {
         self.project = Project::default();
         self.runtime_engine_states.clear();
         self.file_path = None;
-        self.window_file_name = DEFAULT_DOCUMENT_FILE_NAME.into();
+        self.window_file_name = tr!("app.default_document_name", "New Project.loid");
         self.reset_document();
-        self.status = "New project".into();
+        self.status = tr!("menu.new", "New project");
     }
 
     fn window_title(&self) -> String {
@@ -629,7 +668,7 @@ impl FreeloidApp {
         engine_id: &str,
     ) -> Result<(), String> {
         let Some(track) = self.project.tracks.get(track_index) else {
-            return Err("Track is not available".into());
+            return Err(tr!("app.track_unavailable", "Track is not available"));
         };
         if track.engine_id == engine_id {
             self.resolve_scanned_singers_for_engine(engine_id);
@@ -646,7 +685,7 @@ impl FreeloidApp {
             .project
             .tracks
             .get_mut(track_index)
-            .ok_or_else(|| "Track is not available".to_owned())?;
+            .ok_or_else(|| tr!("app.track_unavailable", "Track is not available"))?;
         engine::select(track, engine_id)?;
         self.runtime_engine_states
             .entry(track_index)
@@ -665,7 +704,7 @@ impl FreeloidApp {
             self.project = previous;
             self.selected_note = None;
             self.selected_notes.clear();
-            self.status = "Undo".into();
+            self.status = tr!("menu.undo", "Undo");
             self.undo_captured_this_frame = true;
         }
     }
@@ -676,7 +715,7 @@ impl FreeloidApp {
             self.project = next;
             self.selected_note = None;
             self.selected_notes.clear();
-            self.status = "Redo".into();
+            self.status = tr!("menu.redo", "Redo");
             self.undo_captured_this_frame = true;
         }
     }
@@ -689,13 +728,21 @@ impl FreeloidApp {
             self.new_track_engine_id.clone()
         };
         let Some(engine) = engine::find(&engine_id) else {
-            self.status = format!("Voice engine is not installed: {}", engine_id);
+            self.status = tr!(
+                "app.engine_not_installed",
+                "Voice engine is not installed: {engine_id}",
+                engine_id = engine_id
+            );
             return;
         };
         let mut track = Track::new(
-            format!("Track {}", self.project.tracks.len() + 1),
+            tr!(
+                "common.track_number",
+                "Track {number}",
+                number = self.project.tracks.len() + 1
+            ),
             vec![VoicePart {
-                name: "Voice Part".into(),
+                name: tr!("model.voice_part", "Voice Part"),
                 position: part_position.map_or(0, |(position, _)| position),
                 duration: part_position.map_or(0, |(_, duration)| duration),
                 notes: Vec::new(),
@@ -709,7 +756,11 @@ impl FreeloidApp {
         self.snapshot();
         self.project.tracks.push(track);
         self.open_part(self.project.tracks.len() - 1, 0);
-        self.status = format!("Track created with {}", engine.name);
+        self.status = tr!(
+            "app.track_created",
+            "Track created with {engine}",
+            engine = engine.name
+        );
     }
 
     fn start_new_track_flow(&mut self) {
@@ -725,13 +776,21 @@ impl FreeloidApp {
 
     fn create_track_with_voice(&mut self, voice: &freeloid_engine_api::VoiceChoice) {
         let Some(engine) = engine::find(&voice.engine_id) else {
-            self.status = format!("Voice engine is not installed: {}", voice.engine_id);
+            self.status = tr!(
+                "app.engine_not_installed",
+                "Voice engine is not installed: {engine_id}",
+                engine_id = voice.engine_id
+            );
             return;
         };
         let mut track = Track::new(
-            format!("Track {}", self.project.tracks.len() + 1),
+            tr!(
+                "common.track_number",
+                "Track {number}",
+                number = self.project.tracks.len() + 1
+            ),
             vec![VoicePart {
-                name: "Voice Part".into(),
+                name: tr!("model.voice_part", "Voice Part"),
                 ..Default::default()
             }],
         );
@@ -755,21 +814,32 @@ impl FreeloidApp {
         self.open_part(self.project.tracks.len() - 1, 0);
         self.creating_track_from_singer_picker = false;
         self.show_singer_picker = false;
-        self.status = format!("Track created with {}", engine.name);
+        self.status = tr!(
+            "app.track_created",
+            "Track created with {engine}",
+            engine = engine.name
+        );
     }
 
     fn apply_voice_choice(&mut self, voice: &freeloid_engine_api::VoiceChoice) {
         let Some(engine) = engine::find(&voice.engine_id) else {
-            self.status = format!("Voice engine is not installed: {}", voice.engine_id);
+            self.status = tr!(
+                "app.engine_not_installed",
+                "Voice engine is not installed: {engine_id}",
+                engine_id = voice.engine_id
+            );
             return;
         };
         let selected_track = self.singer_target_track.unwrap_or(self.selected_track);
         let Some(track) = self.project.tracks.get(selected_track) else {
-            self.status = "Track is not available".into();
+            self.status = tr!("app.track_unavailable", "Track is not available");
             return;
         };
         if !track.audio_parts.is_empty() {
-            self.status = "Audio tracks cannot have a voice assigned".into();
+            self.status = tr!(
+            "app.audio_no_voice",
+            "Audio tracks cannot have a voice assigned"
+        );
             return;
         }
         let targets = if self.assign_singer_to_all_tracks {
@@ -796,9 +866,18 @@ impl FreeloidApp {
             voice.default_phonemizer.as_deref(),
         );
         self.status = if self.assign_singer_to_all_tracks {
-            format!("Assigned {} to all {} tracks", voice.name, engine.name)
+            tr!(
+                "app.assigned_all_tracks",
+                "Assigned {voice} to all {engine} tracks",
+                voice = voice.name,
+                engine = engine.name
+            )
         } else {
-            format!("Assigned {} to the selected track", voice.name)
+            tr!(
+                "app.assigned_selected_track",
+                "Assigned {voice} to the selected track",
+                voice = voice.name
+            )
         };
     }
 
@@ -889,14 +968,17 @@ impl FreeloidApp {
             self.audio.stop();
             self.playing = false;
             self.pending_synthv_playback = false;
-            self.status = "Playback stopped".into();
+            self.status = tr!("app.playback_stopped", "Playback stopped");
         } else if self.synthv_render.is_some() {
             if self
                 .synthv_render_cancel
                 .as_ref()
                 .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed))
             {
-                self.status = "Stopping outdated voice render…".into();
+                self.status = tr!(
+                    "app.stopping_render",
+                    "Stopping outdated voice render…"
+                );
                 return;
             }
             self.start_audio_playback();
@@ -904,7 +986,7 @@ impl FreeloidApp {
         } else if self.project.tracks.iter().any(|track| {
             matches!(
                 engine::backend(&track.engine_id),
-                Ok(engine::Backend::SynthV | engine::Backend::V6)
+                Ok(engine::Backend::SynthV | engine::Backend::V6 | engine::Backend::V7)
             ) && track.voicebank_path.is_some()
         }) {
             let project = self.project.clone();
@@ -926,7 +1008,7 @@ impl FreeloidApp {
                 }
                 let result = render_thread
                     .join()
-                    .map_err(|_| "Voice render worker panicked".to_owned())
+                    .map_err(|_| tr!("app.voice_render_worker_panicked", "Voice render worker panicked"))
                     .and_then(|result| result);
                 let _ = sender.send(SynthVRenderMessage::Finished(result, signature));
             });
@@ -942,7 +1024,7 @@ impl FreeloidApp {
                 return;
             }
             self.pending_synthv_playback = true;
-            self.status = "Rendering voice phrases…".into();
+            self.status = tr!("app.rendering_phrases", "Rendering voice phrases…");
         } else {
             self.start_audio_playback();
         }
@@ -957,24 +1039,42 @@ impl FreeloidApp {
             Ok(report) => {
                 self.playing = true;
                 self.status = if report.unresolved_aliases == 0 {
-                    format!("Playing • {} voicebank samples", report.bank_samples)
+                    tr!(
+                        "app.playing_samples",
+                        "Playing • {samples} voicebank samples",
+                        samples = report.bank_samples
+                    )
                 } else {
                     let detail = if report.failed_samples > 0 {
                         let first_error = report
                             .sample_errors
                             .first()
-                            .map(String::as_str)
-                            .unwrap_or("check the voicebank WAV files");
-                        format!(
-                            "{} sample read errors: {}",
-                            report.failed_samples, first_error
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                tr!(
+                                    "app.check_voicebank_wavs",
+                                    "check the voicebank WAV files"
+                                )
+                            });
+                        tr!(
+                            "app.sample_read_errors",
+                            "{count} sample read errors: {error}",
+                            count = report.failed_samples,
+                            error = first_error
                         )
                     } else {
-                        format!("unmatched lyric: {}", report.unresolved_lyrics.join(", "))
+                        tr!(
+                            "app.unmatched_lyric",
+                            "unmatched lyric: {lyrics}",
+                            lyrics = report.unresolved_lyrics.join(", ")
+                        )
                     };
-                    format!(
-                        "Playing • {} bank samples • {detail} • preview on {} notes",
-                        report.bank_samples, report.unresolved_aliases
+                    tr!(
+                        "app.playing_with_detail",
+                        "Playing • {samples} bank samples • {detail} • preview on {notes} notes",
+                        samples = report.bank_samples,
+                        detail = detail,
+                        notes = report.unresolved_aliases
                     )
                 };
             }
@@ -1027,17 +1127,57 @@ fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default_hook(info);
-        show_startup_error(&format!("Freeloid crashed:\n{info}"));
+        show_startup_error(&tr!(
+            "app.crashed",
+            "Freeloid crashed:\n{info}",
+            info = info
+        ));
     }));
 }
 
 #[cfg(not(target_os = "windows"))]
 fn install_panic_hook() {}
 
+pub(crate) fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "freeloid-inter".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/fonts/InterVariable.ttf"
+        ))),
+    );
+    let mut cjk_id = None;
+    if let Some((name, bytes, index)) = i18n::cjk_font(i18n::current()) {
+        let mut data = egui::FontData::from_owned(bytes);
+        data.index = index;
+        fonts.font_data.insert(name.into(), Arc::new(data));
+        cjk_id = Some(name.to_owned());
+    }
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "freeloid-inter".into());
+    if let Some(name) = cjk_id {
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push(name.clone());
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .push(name);
+    }
+    ctx.set_fonts(fonts);
+}
+
 fn main() -> eframe::Result<()> {
     platform::configure_startup();
     platform::trace_startup("main-entry");
     install_panic_hook();
+    i18n::init();
     if let Some(exit_code) = cli::run_if_requested() {
         if exit_code != 0 {
             std::process::exit(exit_code);
@@ -1068,34 +1208,26 @@ fn main() -> eframe::Result<()> {
         height: decoded_logo.height(),
         rgba: decoded_logo.into_raw(),
     };
+    let default_title = format!(
+        "Freeloid ⋅ '{}'",
+        tr!("app.default_document_name", "New Project.loid")
+    );
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 600.0])
             .with_app_id("Freeloid")
-            .with_title("Freeloid ⋅ 'New Project.loid'")
+            .with_title(default_title.clone())
             .with_icon(app_icon)
             .with_drag_and_drop(true),
         ..Default::default()
     };
     let result = eframe::run_native(
-        "Freeloid ⋅ 'New Project.loid'",
+        &default_title,
         options,
         Box::new(move |cc| {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "freeloid-inter".into(),
-                Arc::new(egui::FontData::from_static(include_bytes!(
-                    "../assets/fonts/InterVariable.ttf"
-                ))),
-            );
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "freeloid-inter".into());
-            cc.egui_ctx.set_fonts(fonts);
+            install_fonts(&cc.egui_ctx);
             platform::trace_startup("fonts-ready");
             cc.egui_ctx
                 .replace_widget_theme::<egui::widget_style::CheckboxStyle>(AccentCheckboxTheme);
@@ -1114,8 +1246,19 @@ fn main() -> eframe::Result<()> {
     );
     platform::trace_startup("run-native-returned");
     if let Err(error) = &result {
-        eprintln!("Freeloid failed to start: {error}");
-        show_startup_error(&format!("Freeloid failed to start:\n{error}"));
+        eprintln!(
+            "{}",
+            tr!(
+                "app.failed_to_start_log",
+                "Freeloid failed to start: {error}",
+                error = error
+            )
+        );
+        show_startup_error(&tr!(
+            "app.failed_to_start",
+            "Freeloid failed to start:\n{error}",
+            error = error
+        ));
     }
     result
 }

@@ -1,3 +1,4 @@
+use crate::tr;
 use eframe::egui;
 use serde::Deserialize;
 use std::{
@@ -73,13 +74,23 @@ fn parse_latest_response_with_transport(
     local_transport: bool,
 ) -> Result<Option<UpdateInfo>, String> {
     let payload: LatestResponse =
-        serde_json::from_str(body).map_err(|error| format!("invalid update response: {error}"))?;
+        serde_json::from_str(body).map_err(|error| tr!(
+            "update.invalid_response",
+            "invalid update response: {error}",
+            error = error
+        ))?;
     let download_url = payload.download_url.trim().to_owned();
     if download_url.is_empty() {
-        return Err("update response has an empty download URL".into());
+        return Err(tr!(
+            "update.empty_url",
+            "update response has an empty download URL"
+        ));
     }
     if !(download_url.starts_with("https://") || download_url.starts_with("http://")) {
-        return Err("update response has an unsupported download URL".into());
+        return Err(tr!(
+            "update.unsupported_url",
+            "update response has an unsupported download URL"
+        ));
     }
     let info = UpdateInfo {
         version: payload.version,
@@ -122,7 +133,11 @@ fn check_for_update_at(
             Duration::from_secs(5)
         })
         .build()
-        .map_err(|error| format!("could not create HTTP client: {error}"))?;
+        .map_err(|error| tr!(
+            "common.http_client_failed",
+            "could not create HTTP client: {error}",
+            error = error
+        ))?;
     let response = client
         .get(url)
         .query(&[
@@ -134,16 +149,28 @@ fn check_for_update_at(
         .header("Accept-Encoding", "identity")
         .header("User-Agent", format!("Freeloid/{}", app_version()))
         .send()
-        .map_err(|error| format!("network error: {error}"))?;
+        .map_err(|error| tr!(
+            "common.network_error",
+            "network error: {error}",
+            error = error
+        ))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !response.status().is_success() {
-        return Err(format!("server returned HTTP {}", response.status()));
+        return Err(tr!(
+            "common.http_error",
+            "server returned HTTP {status}",
+            status = response.status()
+        ));
     }
     let body = response
         .text()
-        .map_err(|error| format!("could not read response: {error}"))?;
+        .map_err(|error| tr!(
+            "common.read_response_failed",
+            "could not read response: {error}",
+            error = error
+        ))?;
     parse_latest_response_with_transport(&body, current, local_transport)
 }
 
@@ -161,12 +188,15 @@ pub fn check_for_update(current: u32) -> Result<Option<UpdateInfo>, String> {
             Err(error) => last_error = Some(error),
         }
     }
-    Err(last_error.unwrap_or_else(|| "no update server available".into()))
+    Err(last_error.unwrap_or_else(|| tr!("update.no_server", "no update server available")))
 }
 
 fn open_external_url(url: &str) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("refusing to open a non-HTTP URL".into());
+        return Err(tr!(
+            "update.non_http_url",
+            "refusing to open a non-HTTP URL"
+        ));
     }
     let mut command = if cfg!(target_os = "windows") {
         let mut command = Command::new("cmd");
@@ -231,7 +261,11 @@ fn open_download_stream(info: &UpdateInfo) -> Result<reqwest::blocking::Response
         .timeout(Duration::from_secs(600))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| format!("could not create HTTP client: {error}"))?;
+        .map_err(|error| tr!(
+            "common.http_client_failed",
+            "could not create HTTP client: {error}",
+            error = error
+        ))?;
     let mut current_url = if info.local_transport {
         map_local_transport_url(&info.download_url)
     } else {
@@ -248,19 +282,36 @@ fn open_download_stream(info: &UpdateInfo) -> Result<reqwest::blocking::Response
         }
         let response = request
             .send()
-            .map_err(|error| format!("download failed: {error}"))?;
+            .map_err(|error| tr!(
+                    "common.download_failed",
+                    "download failed: {error}",
+                    error = error
+                ))?;
         let status = response.status();
         if status.is_redirection() {
             let location = response
                 .headers()
                 .get(reqwest::header::LOCATION)
                 .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| "download redirect had no Location header".to_owned())?;
+                .ok_or_else(|| {
+                tr!(
+                    "update.redirect_no_location",
+                    "download redirect had no Location header"
+                )
+            })?;
             let base = reqwest::Url::parse(&current_url)
-                .map_err(|error| format!("invalid download URL: {error}"))?;
+                .map_err(|error| tr!(
+                    "update.invalid_download_url",
+                    "invalid download URL: {error}",
+                    error = error
+                ))?;
             let next = base
                 .join(location)
-                .map_err(|error| format!("invalid redirect URL: {error}"))?
+                .map_err(|error| tr!(
+                    "update.invalid_redirect_url",
+                    "invalid redirect URL: {error}",
+                    error = error
+                ))?
                 .to_string();
             let mapped = if info.local_transport {
                 map_local_transport_url(&next)
@@ -268,17 +319,27 @@ fn open_download_stream(info: &UpdateInfo) -> Result<reqwest::blocking::Response
                 next
             };
             if mapped == current_url {
-                return Err("download redirect loop".into());
+                return Err(tr!(
+                "update.redirect_loop",
+                "download redirect loop"
+            ));
             }
             current_url = mapped;
             continue;
         }
         if !status.is_success() {
-            return Err(format!("download failed: HTTP {status}"));
+            return Err(tr!(
+                "common.download_http_failed",
+                "download failed: HTTP {status}",
+                status = status
+            ));
         }
         return Ok(response);
     }
-    Err("too many download redirects".into())
+    Err(tr!(
+        "update.too_many_redirects",
+        "too many download redirects"
+    ))
 }
 
 fn download_update_to_file(
@@ -288,13 +349,21 @@ fn download_update_to_file(
 ) -> Result<(), String> {
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
-            .map_err(|error| format!("could not create update folder: {error}"))?;
+            .map_err(|error| tr!(
+                "update.create_folder_failed",
+                "could not create update folder: {error}",
+                error = error
+            ))?;
     }
     let mut response = open_download_stream(info)?;
     let expected = response.content_length().or(info.size);
     let platform = platform_name().unwrap_or("");
     let mut file = fs::File::create(destination)
-        .map_err(|error| format!("could not create update file: {error}"))?;
+        .map_err(|error| tr!(
+                "update.create_file_failed",
+                "could not create update file: {error}",
+                error = error
+            ))?;
     progress(0, expected);
     let mut downloaded = 0u64;
     let mut last_bytes = 0u64;
@@ -304,12 +373,20 @@ fn download_update_to_file(
         loop {
             let read = response
                 .read(&mut buffer)
-                .map_err(|error| format!("download failed: {error}"))?;
+                .map_err(|error| tr!(
+                    "common.download_failed",
+                    "download failed: {error}",
+                    error = error
+                ))?;
             if read == 0 {
                 break;
             }
             file.write_all(&buffer[..read])
-                .map_err(|error| format!("could not write update file: {error}"))?;
+                .map_err(|error| tr!(
+                    "update.write_file_failed",
+                    "could not write update file: {error}",
+                    error = error
+                ))?;
             downloaded += read as u64;
             let now = Instant::now();
             if downloaded - last_bytes >= PROGRESS_INTERVAL_BYTES
@@ -321,16 +398,26 @@ fn download_update_to_file(
             }
         }
         file.flush()
-            .map_err(|error| format!("could not flush update file: {error}"))?;
+            .map_err(|error| tr!(
+                "update.flush_file_failed",
+                "could not flush update file: {error}",
+                error = error
+            ))?;
         if let Some(expected_size) = expected
             && downloaded != expected_size
         {
-            return Err(format!(
-                "download is incomplete: got {downloaded} of {expected_size} bytes"
+            return Err(tr!(
+                "update.download_incomplete",
+                "download is incomplete: got {downloaded} of {expected} bytes",
+                downloaded = downloaded,
+                expected = expected_size
             ));
         }
         if downloaded == 0 {
-            return Err("downloaded update file is empty".into());
+            return Err(tr!(
+                "update.empty_download",
+                "downloaded update file is empty"
+            ));
         }
         Ok(())
     })();
@@ -342,10 +429,18 @@ fn download_update_to_file(
     let mut header = [0u8; 4];
     let header_result = (|| -> Result<(), String> {
         let mut handle = fs::File::open(destination)
-            .map_err(|error| format!("could not read update file: {error}"))?;
+            .map_err(|error| tr!(
+                    "update.read_file_failed",
+                    "could not read update file: {error}",
+                    error = error
+                ))?;
         let _ = handle
             .read(&mut header)
-            .map_err(|error| format!("could not read update file: {error}"))?;
+            .map_err(|error| tr!(
+                    "update.read_file_failed",
+                    "could not read update file: {error}",
+                    error = error
+                ))?;
         Ok(())
     })();
     if let Err(error) = header_result {
@@ -354,13 +449,15 @@ fn download_update_to_file(
     }
     if !executable_magic_matches(platform, &header) {
         let _ = fs::remove_file(destination);
-        return Err(format!(
-            "downloaded file is not a valid {} executable",
-            if platform.is_empty() {
-                "supported"
-            } else {
-                platform
-            }
+        let platform = if platform.is_empty() {
+            tr!("update.supported_platform", "supported")
+        } else {
+            platform.to_owned()
+        };
+        return Err(tr!(
+            "update.invalid_binary",
+            "downloaded file is not a valid {platform} executable",
+            platform = platform
         ));
     }
     progress(downloaded, expected);
@@ -370,7 +467,11 @@ fn download_update_to_file(
 fn staging_path(version: u32) -> Result<PathBuf, String> {
     let directory = crate::app_assets::freeloid_data_dir().join("updates");
     fs::create_dir_all(&directory)
-        .map_err(|error| format!("could not create updates folder: {error}"))?;
+        .map_err(|error| tr!(
+                "update.windows_folder_failed",
+                "could not create updates folder: {error}",
+                error = error
+            ))?;
     Ok(directory.join(format!(
         "freeloid-{}-{}.download",
         version,
@@ -384,7 +485,12 @@ fn replace_unix_executable(staged: &Path, target: &Path) -> Result<(), String> {
 
     let parent = target
         .parent()
-        .ok_or_else(|| "current executable has no parent folder".to_owned())?;
+        .ok_or_else(|| {
+            tr!(
+                "update.no_parent_folder",
+                "current executable has no parent folder"
+            )
+        })?;
     let file_name = target
         .file_name()
         .and_then(|name| name.to_str())
@@ -392,14 +498,26 @@ fn replace_unix_executable(staged: &Path, target: &Path) -> Result<(), String> {
     let temporary = parent.join(format!(".{file_name}.update-{}", std::process::id()));
     let result = (|| -> Result<(), String> {
         fs::copy(staged, &temporary)
-            .map_err(|error| format!("could not copy update next to executable: {error}"))?;
+            .map_err(|error| tr!(
+                    "update.copy_failed",
+                    "could not copy update next to executable: {error}",
+                    error = error
+                ))?;
         let permissions = fs::metadata(target)
             .map(|metadata| metadata.permissions())
             .unwrap_or_else(|_| fs::Permissions::from_mode(0o755));
         fs::set_permissions(&temporary, permissions)
-            .map_err(|error| format!("could not set executable permissions: {error}"))?;
+            .map_err(|error| tr!(
+                    "update.permissions_failed",
+                    "could not set executable permissions: {error}",
+                    error = error
+                ))?;
         fs::rename(&temporary, target)
-            .map_err(|error| format!("could not replace executable: {error}"))?;
+            .map_err(|error| tr!(
+                    "update.replace_failed",
+                    "could not replace executable: {error}",
+                    error = error
+                ))?;
         Ok(())
     })();
     if result.is_err() {
@@ -428,7 +546,11 @@ fn spawn_unix_relaunch(target: &Path) -> Result<(), String> {
     command
         .spawn()
         .map(|_| ())
-        .map_err(|error| format!("could not schedule restart: {error}"))
+        .map_err(|error| tr!(
+                "update.schedule_restart_failed",
+                "could not schedule restart: {error}",
+                error = error
+            ))
 }
 
 #[cfg(unix)]
@@ -456,7 +578,11 @@ fn apply_update(staged: &Path, target: &Path) -> Result<(), String> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let directory = crate::app_assets::freeloid_data_dir().join("updates");
     fs::create_dir_all(&directory)
-        .map_err(|error| format!("could not create updates folder: {error}"))?;
+        .map_err(|error| tr!(
+                "update.windows_folder_failed",
+                "could not create updates folder: {error}",
+                error = error
+            ))?;
     let script_path = directory.join(format!("install-{}.cmd", std::process::id()));
     let target_text = batch_escape(&target.to_string_lossy());
     let staged_text = batch_escape(&staged.to_string_lossy());
@@ -495,7 +621,11 @@ fn apply_update(staged: &Path, target: &Path) -> Result<(), String> {
         arguments = arguments,
     );
     fs::write(&script_path, script)
-        .map_err(|error| format!("could not write Windows updater script: {error}"))?;
+        .map_err(|error| tr!(
+                "update.windows_script_failed",
+                "could not write Windows updater script: {error}",
+                error = error
+            ))?;
     Command::new("cmd.exe")
         .arg("/D")
         .arg("/C")
@@ -506,12 +636,19 @@ fn apply_update(staged: &Path, target: &Path) -> Result<(), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map(|_| ())
-        .map_err(|error| format!("could not start Windows updater: {error}"))
+        .map_err(|error| tr!(
+                "update.windows_start_failed",
+                "could not start Windows updater: {error}",
+                error = error
+            ))
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
 fn apply_update(_staged: &Path, _target: &Path) -> Result<(), String> {
-    Err("automatic updates are not supported on this platform".into())
+    Err(tr!(
+        "update.unsupported_platform",
+        "automatic updates are not supported on this platform"
+    ))
 }
 
 fn perform_update(
@@ -519,7 +656,11 @@ fn perform_update(
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
     let target = env::current_exe()
-        .map_err(|error| format!("could not locate current executable: {error}"))?;
+        .map_err(|error| tr!(
+                "update.locate_exe_failed",
+                "could not locate current executable: {error}",
+                error = error
+            ))?;
     let staged = staging_path(info.version)?;
     if let Err(error) = download_update_to_file(info, &staged, progress) {
         let _ = fs::remove_file(&staged);
@@ -634,26 +775,37 @@ impl UpdateChecker {
             let result = match receiver.try_recv() {
                 Ok(result) => Some(result),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Err("update check worker stopped".into())),
+                Err(TryRecvError::Disconnected) => Some(Err(tr!(
+                "update.check_worker_stopped",
+                "update check worker stopped"
+            ))),
             };
             if let Some(result) = result {
                 self.receiver = None;
                 let manual = std::mem::take(&mut self.manual_pending);
                 match result {
                     Ok(Some(info)) => {
-                        *status = format!("Update available: Freeloid {}", info.version);
+                        *status = tr!(
+                            "update.available_status",
+                            "Update available: Freeloid {version}",
+                            version = info.version
+                        );
                         self.state = UpdateState::Available(info);
                         self.window_open = true;
                     }
                     Ok(None) => {
                         if manual {
-                            *status = format!("Freeloid is up to date (version {})", app_version());
+                            *status = tr!(
+                                "update.up_to_date_status",
+                                "Freeloid is up to date (version {version})",
+                                version = app_version()
+                            );
                         }
                         self.state = UpdateState::UpToDate;
                     }
                     Err(error) => {
                         if manual {
-                            *status = "Update check failed".into();
+                            *status = tr!("update.check_failed_status", "Update check failed");
                         }
                         if self.window_open || manual {
                             self.state = UpdateState::Error(error);
@@ -689,7 +841,10 @@ impl UpdateChecker {
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        finished = Some(Err("update worker stopped".into()));
+                        finished = Some(Err(tr!(
+                            "update.worker_stopped",
+                            "update worker stopped"
+                        )));
                         break;
                     }
                 }
@@ -699,10 +854,17 @@ impl UpdateChecker {
                     Ok(()) => {
                         self.state = UpdateState::Restarting;
                         self.restart_requested = true;
-                        *status = "Restarting Freeloid to finish update…".into();
+                        *status = tr!(
+                            "update.restarting_status",
+                            "Restarting Freeloid to finish update…"
+                        );
                     }
                     Err(error) => {
-                        *status = format!("Update failed: {error}");
+                        *status = tr!(
+                            "update.failed_status",
+                            "Update failed: {error}",
+                            error = error
+                        );
                         self.state = UpdateState::Error(error);
                     }
                 }
@@ -721,7 +883,7 @@ impl UpdateChecker {
         let mut request_check = false;
         let mut install_request: Option<UpdateInfo> = None;
         let mut external_url = None;
-        egui::Window::new("Updates")
+        egui::Window::new(tr!("update.title", "Updates"))
             .id(egui::Id::unique("updates_modal"))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .title_bar(false)
@@ -731,7 +893,7 @@ impl UpdateChecker {
             .show(ctx, |ui| {
                 ui.set_min_width(420.);
                 ui.horizontal(|ui| {
-                    ui.heading("Updates");
+                    ui.heading(tr!("update.title", "Updates"));
                     let button_size = egui::vec2(32., 32.);
                     ui.add_space((ui.available_width() - button_size.x).max(0.));
                     if ui
@@ -740,46 +902,63 @@ impl UpdateChecker {
                             egui::Button::new(egui::RichText::new("×").size(24.))
                                 .corner_radius(egui::CornerRadius::same(7)),
                         )
-                        .on_hover_text("Close")
+                        .on_hover_text(tr!("common.close", "Close"))
                         .clicked()
                     {
                         close = true;
                     }
                 });
                 ui.separator();
-                ui.label(format!("Installed version: {}", app_version()));
+                ui.label(tr!(
+                    "update.installed_version",
+                    "Installed version: {version}",
+                    version = app_version()
+                ));
                 ui.add_space(10.);
                 match &self.state {
                     UpdateState::Idle => {
-                        ui.label("Check for the newest Freeloid release.");
+                        ui.label(tr!(
+                            "update.idle_hint",
+                            "Check for the newest Freeloid release."
+                        ));
                     }
                     UpdateState::Checking => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Checking for updates…");
+                            ui.label(tr!("update.checking", "Checking for updates…"));
                         });
                     }
                     UpdateState::UpToDate => {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "You're using the latest version ({}).",
-                                app_version()
+                            egui::RichText::new(tr!(
+                                "update.latest_version",
+                                "You're using the latest version ({version}).",
+                                version = app_version()
                             ))
                             .strong(),
                         );
                     }
                     UpdateState::Available(info) => {
                         ui.label(
-                            egui::RichText::new(format!("Version {} is available.", info.version))
+                            egui::RichText::new(tr!(
+                            "update.version_available",
+                            "Version {version} is available.",
+                            version = info.version
+                        ))
                                 .strong(),
                         );
-                        ui.label(format!(
-                            "Installed: {}. New build: {}.",
-                            app_version(),
-                            info.version
+                        ui.label(tr!(
+                            "update.installed_new",
+                            "Installed: {installed}. New build: {new}.",
+                            installed = app_version(),
+                            new = info.version
                         ));
                         if let Some(size) = info.size {
-                            ui.label(format!("Download size: {:.1} MB", size as f64 / (1024. * 1024.)));
+                            ui.label(tr!(
+                                "update.download_size",
+                                "Download size: {size} MB",
+                                size = format!("{:.1}", size as f64 / (1024. * 1024.))
+                            ));
                         }
                         if let Some(notes) = info.release_notes.as_deref() {
                             let mut preview: String =
@@ -793,16 +972,32 @@ impl UpdateChecker {
                             }
                         }
                         ui.add_space(8.);
-                        ui.label("Update and restart downloads the new build, replaces the app and restarts Freeloid.");
+                        ui.label(tr!(
+                            "update.update_and_restart_info",
+                            "Update and restart downloads the new build, replaces the app and restarts Freeloid."
+                        ));
                         ui.add_space(4.);
                         ui.horizontal(|ui| {
-                            if ui.button("Update and restart").clicked() {
+                            if ui
+                                .button(tr!(
+                                    "update.update_and_restart_button",
+                                    "Update and restart"
+                                ))
+                                .clicked()
+                            {
                                 install_request = Some(info.clone());
                             }
-                            if ui.button("Download page").clicked() {
+                            if ui
+                                .button(tr!("update.download_page", "Download page"))
+                                .clicked()
+                            {
                                 external_url = Some(info.download_url.clone());
                             }
-                            if info.release_url.is_some() && ui.button("Release notes").clicked() {
+                            if info.release_url.is_some()
+                                && ui
+                                    .button(tr!("update.release_notes", "Release notes"))
+                                    .clicked()
+                            {
                                 external_url = info.release_url.clone();
                             }
                         });
@@ -813,9 +1008,10 @@ impl UpdateChecker {
                         total,
                     } => {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "Downloading Freeloid {}…",
-                                info.version
+                            egui::RichText::new(tr!(
+                                "update.downloading",
+                                "Downloading Freeloid {version}…",
+                                version = info.version
                             ))
                             .strong(),
                         );
@@ -831,35 +1027,52 @@ impl UpdateChecker {
                                 .desired_width(width),
                         );
                         if let Some(total) = total {
-                            ui.label(format!(
-                                "{:.1} / {:.1} MB",
-                                *downloaded as f64 / (1024. * 1024.),
-                                *total as f64 / (1024. * 1024.)
+                            ui.label(tr!(
+                                "update.progress_mb",
+                                "{downloaded} / {total} MB",
+                                downloaded = format!("{:.1}", *downloaded as f64 / (1024. * 1024.)),
+                                total = format!("{:.1}", *total as f64 / (1024. * 1024.))
                             ));
                         } else {
-                            ui.label(format!(
-                                "{:.1} MB downloaded",
-                                *downloaded as f64 / (1024. * 1024.)
+                            ui.label(tr!(
+                                "update.downloaded_mb",
+                                "{size} MB downloaded",
+                                size = format!("{:.1}", *downloaded as f64 / (1024. * 1024.))
                             ));
                         }
-                        ui.label(egui::RichText::new("Freeloid will restart automatically when the update is ready.").small());
+                        ui.label(
+                            egui::RichText::new(tr!(
+                                "update.restart_automatically",
+                                "Freeloid will restart automatically when the update is ready."
+                            ))
+                            .small(),
+                        );
                     }
                     UpdateState::Restarting => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Update installed. Restarting Freeloid…");
+                            ui.label(tr!(
+                                "update.installed_restarting",
+                                "Update installed. Restarting Freeloid…"
+                            ));
                         });
                     }
                     UpdateState::Error(error) => {
                         ui.colored_label(
                             egui::Color32::from_rgb(0xF2, 0xC9, 0x4C),
-                            "Could not update Freeloid.",
+                            tr!("update.could_not_update", "Could not update Freeloid."),
                         );
                         ui.add_space(4.);
                         ui.label(egui::RichText::new(error).small().weak());
                         if let Some(url) = self.fallback_download_url.as_deref() {
                             ui.add_space(6.);
-                            if ui.button("Open download page").clicked() {
+                            if ui
+                                .button(tr!(
+                                    "update.open_download_page",
+                                    "Open download page"
+                                ))
+                                .clicked()
+                            {
                                 external_url = Some(url.to_owned());
                             }
                         }
@@ -874,13 +1087,16 @@ impl UpdateChecker {
                     if ui
                         .add_enabled(
                             !busy && self.install_receiver.is_none(),
-                            egui::Button::new("Check for updates"),
+                            egui::Button::new(tr!("update.check_button", "Check for updates")),
                         )
                         .clicked()
                     {
                         request_check = true;
                     }
-                    if ui.button("Close").clicked() {
+                    if ui
+                        .button(tr!("common.close", "Close"))
+                        .clicked()
+                    {
                         close = true;
                     }
                 });
@@ -888,14 +1104,22 @@ impl UpdateChecker {
         if let Some(url) = external_url
             && let Err(error) = open_external_url(&url)
         {
-            *status = format!("Could not open download page: {error}");
+            *status = tr!(
+                "update.open_page_failed",
+                "Could not open download page: {error}",
+                error = error
+            );
         }
         if request_check {
             self.start(true);
-            *status = "Checking for updates…".into();
+            *status = tr!("update.checking_status", "Checking for updates…");
         }
         if let Some(info) = install_request {
-            *status = format!("Downloading Freeloid {}…", info.version);
+            *status = tr!(
+                "update.downloading_status",
+                "Downloading Freeloid {version}…",
+                version = info.version
+            );
             self.start_install(info);
         }
         if close {

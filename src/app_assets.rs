@@ -1,4 +1,5 @@
 use super::*;
+use crate::tr;
 
 pub(super) const IMAGE_TEXTURE_OPTIONS: egui::TextureOptions =
     egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
@@ -74,9 +75,11 @@ pub(super) fn save_cropped_bank_portrait(root: &Path, source: Option<&Path>) -> 
         .to_image()
         .save_with_format(&destination, image::ImageFormat::Png)
         .map_err(|error| {
-            format!(
-                "Could not save singer portrait {}: {error}",
-                destination.display()
+            tr!(
+                "assets.save_portrait_failed",
+                "Could not save singer portrait {path}: {error}",
+                path = destination.display(),
+                error = error
             )
         })
 }
@@ -304,6 +307,31 @@ impl FreeloidApp {
         }
     }
 
+    pub(super) fn preload_v7_portrait(&mut self, ctx: &egui::Context, path: &Path) {
+        let Some(paths) = self
+            .v7_banks
+            .iter()
+            .find(|bank| bank.voice_path == path || bank.root == path)
+            .map(|bank| {
+                [
+                    Some(bank.root.join("freeloid-portrait.png")),
+                    bank.portrait.clone(),
+                    bank.profile.clone(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+            })
+        else {
+            return;
+        };
+        for image in paths {
+            if self.load_texture_immediately(ctx, &image).is_some() {
+                break;
+            }
+        }
+    }
+
     pub(super) fn track_icon_theme_color(&self, track_index: usize) -> Option<Color32> {
         let voice_path = self
             .project
@@ -334,6 +362,15 @@ impl FreeloidApp {
             .and_then(|bank| bank.profile.clone())
             .or_else(|| {
                 self.v6_banks
+                    .iter()
+                    .find(|bank| {
+                        bank.voice_path.to_string_lossy() == voice_path
+                            || bank.root.to_string_lossy() == voice_path
+                    })
+                    .and_then(|bank| bank.profile.clone())
+            })
+            .or_else(|| {
+                self.v7_banks
                     .iter()
                     .find(|bank| {
                         bank.voice_path.to_string_lossy() == voice_path
@@ -390,6 +427,15 @@ impl FreeloidApp {
         )
     }
 
+    pub(super) fn vocaloid7_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        Self::load_cached_image_texture(
+            &mut self.vocaloid7_logo,
+            ctx,
+            "engine:vocaloid7",
+            include_bytes!("../assets/v7.png"),
+        )
+    }
+
     pub(super) fn fallback_logo_texture(
         &mut self,
         ctx: &egui::Context,
@@ -426,6 +472,38 @@ impl FreeloidApp {
         path: &str,
     ) -> Option<egui::TextureHandle> {
         let bank = self.v6_banks.iter().find(|bank| {
+            bank.voice_path.to_string_lossy() == path || bank.root.to_string_lossy() == path
+        })?;
+        for image in [
+            Some(bank.root.join("freeloid-portrait.png")),
+            bank.portrait.clone(),
+            bank.profile.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(texture) = self.texture_for_path(ctx, &image) {
+                return Some(texture);
+            }
+        }
+        None
+    }
+
+    pub(super) fn v7_bank_texture(
+        &mut self,
+        ctx: &egui::Context,
+        bank_index: usize,
+    ) -> Option<egui::TextureHandle> {
+        let path = self.v7_banks.get(bank_index)?.profile.clone()?;
+        self.texture_for_path(ctx, &path)
+    }
+
+    pub(super) fn v7_portrait_texture(
+        &mut self,
+        ctx: &egui::Context,
+        path: &str,
+    ) -> Option<egui::TextureHandle> {
+        let bank = self.v7_banks.iter().find(|bank| {
             bank.voice_path.to_string_lossy() == path || bank.root.to_string_lossy() == path
         })?;
         for image in [
