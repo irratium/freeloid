@@ -58,6 +58,11 @@ Explore downloads, engine progress, and project news at **[freeloid.com](https:/
 | <img src="assets/v6.png" width="32" height="32" alt="VOCALOID6 icon"> **VOCALOID6** | `v6` | In-process Rust port of the OpenV6 renderer. Imports VOCALOID6 voicebank ZIP packages (`v6.yaml`, `bank.json`, `.vtb2`, `.vpit`, `.vtmg`), supports Japanese / English / Chinese, speaker selection, AI parameters, vibrato, breaths, and runtime AVX2/FMA dispatch with a scalar fallback. |
 | <img src="assets/v6.png" width="32" height="32" alt="VOCALOID7 icon"> **VOCALOID7** | `v7` | In-process Rust port of the OpenV7 renderer. Imports clean VOCALOID7 voicebank ZIP packages (`.vmanifest`, `.vtb2`, `.vpit`, optional `VOCALOID7.vtmg`), supports voice types/styles, speaker rows, languages, AI note parameters, vibrato, and the VOCALOID7 acoustic/vocoder stack. |
 
+### Engine progress and current gaps
+
+- **VOCALOID4 — about 90% ready.** The core renderer, voicebank import, Japanese/English lyrics, tuning, vibrato, pitch curves, breaths, catalog installs, and phrase rendering work. Still missing: broader validation against every native VOCALOID4 voicebank and articulation case, full parity for some advanced expression/CC and editor-only tuning behaviors, and final edge-case fixes for uncommon voicebank layouts.
+- **VOCALOID7 — about 85% ready.** The OpenV7-derived renderer, clean voicebank import, voice types/styles, languages, AI note parameters, and acoustic/vocoder stack work. Still missing: wider testing across native/converted VOCALOID7 voicebank packages, remaining style/voice-type and AI parameter edge cases, more complete shared timing-model fallback coverage, and final acoustic/vocoder parity checks.
+
 Shared engine infrastructure:
 
 - **`freeloid-g2p`** — shared English CMUdict + neural ONNX grapheme-to-phoneme model used by both SynthV and VOCALOID6, plus language auto-detection helpers.
