@@ -318,7 +318,7 @@ impl FreeloidApp {
                         tr!("expression.curve_shift_v", "Shift vertically"),
                         tr!("expression.curve_shift_h", "Shift horizontally"),
                     ][i]
-                    .clone(),
+                        .clone(),
                 );
             }
         }

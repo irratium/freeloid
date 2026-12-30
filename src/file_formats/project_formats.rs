@@ -2493,12 +2493,80 @@ pub(super) fn parse_tlp(bytes: &[u8]) -> Result<Project, String> {
     Ok(project)
 }
 
+fn parse_style_values(node: &super::xml::XmlNode) -> Vec<(String, String)> {
+    node.children
+        .iter()
+        .filter(|child| child.name == "v")
+        .filter_map(|child| {
+            child
+                .attribute("id")
+                .map(|id| (id.to_owned(), child.text.trim().to_owned()))
+        })
+        .collect()
+}
+
+fn parse_v4_seq(node: &super::xml::XmlNode) -> Vec<(i64, i64)> {
+    node.children
+        .iter()
+        .filter(|child| child.name == "cc")
+        .filter_map(|child| {
+            let pos = child
+                .child_text("p")
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            let elv = child
+                .child_text("v")
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            Some((pos, elv))
+        })
+        .collect()
+}
+
+fn parse_v4_seq_attr(node: &super::xml::XmlNode) -> Vec<(i64, i64)> {
+    node.children
+        .iter()
+        .filter(|child| child.name == "elem")
+        .filter_map(|child| {
+            let pos = child
+                .child_text("posNrm")
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            let elv = child
+                .child_text("elv")
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            Some((pos, elv))
+        })
+        .collect()
+}
+
+fn close_vsqx_micro_gaps(notes: &mut [Note], resolution: u32) {
+    let limit = ((resolution as i32) / 24).max(1);
+    for index in 0..notes.len().saturating_sub(1) {
+        let start = notes[index].position;
+        let end = start.saturating_add(notes[index].duration);
+        let next_start = notes[index + 1].position;
+        let gap = next_start.saturating_sub(end);
+        if gap > 0 && gap <= limit {
+            notes[index].duration = next_start.saturating_sub(start).max(1);
+        }
+    }
+}
+
 pub(crate) fn parse_vsqx(text: &str) -> Result<Project, String> {
     let document = parse_xml_tree(text)?;
     let mut project = Project {
         tracks: Vec::new(),
         ..Project::default()
     };
+    let mut resolutions = Vec::new();
+    document.descendants("resolution", &mut resolutions);
+    let resolution = resolutions
+        .first()
+        .and_then(|node| node.text.trim().parse::<u32>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(480);
     let mut pre_measures = Vec::new();
     document.descendants("preMeasure", &mut pre_measures);
     let measure_prefix = pre_measures
@@ -2525,8 +2593,6 @@ pub(crate) fn parse_vsqx(text: &str) -> Result<Project, String> {
             raw_tempos.insert(tick, bpm);
         }
     }
-    let mut prefix_tempo = None;
-    let mut tempos_after_prefix = Vec::new();
     let mut signatures = Vec::new();
     document.descendants("timeSig", &mut signatures);
     let raw_signatures = signatures
@@ -2559,20 +2625,15 @@ pub(crate) fn parse_vsqx(text: &str) -> Result<Project, String> {
         .last()
         .map(|(_, numerator, denominator)| (*numerator, *denominator))
         .unwrap_or((4, 4));
-    let prefix_ticks = measure_prefix
-        .saturating_mul(i32::from(initial_meter.0) * 1920 / i32::from(initial_meter.1));
+    // Keep the raw VSQX tick timeline (matches the VOCALOID4 engine and the
+    // editor's pre-measure layout). The first tempo also applies at tick 0.
+    if let Some(&first_bpm) = raw_tempos.values().next() {
+        project.set_tempo(0, first_bpm);
+    }
     for (tick, bpm) in raw_tempos {
-        if tick <= prefix_ticks {
-            prefix_tempo = Some(bpm);
-        } else {
-            tempos_after_prefix.push((tick - prefix_ticks, bpm));
+        if tick > 0 {
+            project.set_tempo(tick, bpm);
         }
-    }
-    if let Some(bpm) = prefix_tempo {
-        project.set_tempo(0, bpm);
-    }
-    for (tick, bpm) in tempos_after_prefix {
-        project.set_tempo(tick, bpm);
     }
     if raw_signatures.is_empty() {
         project.set_meter(0, 4, 4);
@@ -2588,6 +2649,39 @@ pub(crate) fn parse_vsqx(text: &str) -> Result<Project, String> {
         let (numerator, denominator) = before_prefix.unwrap_or(initial_meter);
         project.set_meter(0, numerator, denominator);
     }
+    let mut mixer_gains: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    let mut units = Vec::new();
+    document.descendants("vsUnit", &mut units);
+    for unit in units {
+        let Some(t_no) = unit
+            .child_text("tNo")
+            .and_then(|value| value.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        let gain_db = unit
+            .child_text("iGin")
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0);
+        mixer_gains.insert(t_no, gain_db);
+    }
+    let mut vvoices = Vec::new();
+    document.descendants("vVoice", &mut vvoices);
+    let mut voices_by_pc: std::collections::HashMap<i64, (String, String)> =
+        std::collections::HashMap::new();
+    for voice in vvoices {
+        let Some(pc) = voice
+            .child_text("pc")
+            .and_then(|value| value.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        let name = voice.child_text("name").unwrap_or("").trim().to_owned();
+        let id = voice.child_text("id").unwrap_or("").trim().to_owned();
+        if !name.is_empty() || !id.is_empty() {
+            voices_by_pc.insert(pc, (name, id));
+        }
+    }
     let mut tracks = Vec::new();
     document.descendants("vsTrack", &mut tracks);
     for (track_index, track_node) in tracks.into_iter().enumerate() {
@@ -2596,18 +2690,53 @@ pub(crate) fn parse_vsqx(text: &str) -> Result<Project, String> {
             .filter(|name| !name.trim().is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("Track {}", track_index + 1));
+        let track_tno = track_node
+            .child_text("tNo")
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(-1);
         let mut voice_parts = Vec::new();
+        let mut track_singer: Option<(String, String)> = None;
         let mut musical_parts = Vec::new();
         track_node.descendants("musicalPart", &mut musical_parts);
         track_node.descendants("vsPart", &mut musical_parts);
         for part_node in musical_parts {
+            if track_singer.is_none()
+                && let Some(pc) = part_node
+                    .children
+                    .iter()
+                    .find(|child| child.name == "singer")
+                    .and_then(|singer| singer.child_text("pc"))
+                    .and_then(|value| value.parse::<i64>().ok())
+            {
+                track_singer = voices_by_pc.get(&pc).cloned();
+            }
             let part_position = part_node
                 .child_text("posTick")
                 .or_else(|| part_node.child_text("t"))
                 .and_then(|value| value.parse::<i32>().ok())
                 .unwrap_or(0)
-                .saturating_sub(prefix_ticks)
                 .max(0);
+            let part_style = part_node
+                .children
+                .iter()
+                .find(|child| child.name == "pStyle")
+                .map(parse_style_values)
+                .unwrap_or_default();
+            let mut part_cc = Vec::new();
+            for cc in part_node.children.iter().filter(|child| child.name == "cc") {
+                let tick = cc
+                    .child_text("t")
+                    .and_then(|value| value.parse::<i32>().ok())
+                    .unwrap_or(0);
+                let Some(value_node) = cc.children.iter().find(|child| child.name == "v") else {
+                    continue;
+                };
+                let Some(id) = value_node.attribute("id") else {
+                    continue;
+                };
+                let value = value_node.text.trim().parse::<i64>().unwrap_or(64);
+                part_cc.push((tick, id.to_owned(), value));
+            }
             let mut notes = Vec::new();
             let mut note_nodes = Vec::new();
             part_node.descendants("note", &mut note_nodes);
@@ -2635,20 +2764,125 @@ pub(crate) fn parse_vsqx(text: &str) -> Result<Project, String> {
                     .or_else(|| note_node.child_text("y"))
                     .unwrap_or("la")
                     .to_owned();
-                notes.push(Note::new(position, duration, tone, lyric));
+                let mut note = Note::new(position, duration, tone, lyric);
+                let phonemes = note_node
+                    .child_text("p")
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                note.engine_settings.v4_phonemes = Some(phonemes);
+                note.engine_settings.v4_velocity = Some(
+                    note_node
+                        .child_text("v")
+                        .and_then(|value| value.parse::<u8>().ok())
+                        .unwrap_or(64),
+                );
+                let mut note_style = Vec::new();
+                if let Some(style_node) = note_node
+                    .children
+                    .iter()
+                    .find(|child| child.name == "nStyle")
+                {
+                    note_style = parse_style_values(style_node);
+                    for child in &style_node.children {
+                        match child.name.as_str() {
+                            "seq" => {
+                                let id = child.attribute("id").unwrap_or("");
+                                let points = parse_v4_seq(child);
+                                if id == "vibDep" {
+                                    note.engine_settings.v4_vib_dep = points;
+                                } else if id == "vibRate" {
+                                    note.engine_settings.v4_vib_rate = points;
+                                }
+                            }
+                            "seqAttr" => {
+                                let id = child.attribute("id").unwrap_or("");
+                                let points = parse_v4_seq_attr(child);
+                                if id == "vibDep" {
+                                    note.engine_settings.v4_vib_dep = points;
+                                } else if id == "vibRate" {
+                                    note.engine_settings.v4_vib_rate = points;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                note.engine_settings.v4_style = note_style;
+                notes.push(note);
             }
             if !notes.is_empty() {
                 notes.sort_by_key(|note| note.position);
+                close_vsqx_micro_gaps(&mut notes, resolution);
                 voice_parts.push(VoicePart {
                     name: format!("Part {}", voice_parts.len() + 1),
                     position: part_position,
                     notes,
+                    engine_settings: crate::model::SynthVPartSettings {
+                        v4_style: part_style,
+                        v4_cc: part_cc,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 });
             }
         }
         if !voice_parts.is_empty() {
-            project.tracks.push(Track::new(name, voice_parts));
+            // VOCALOID tie/extension notes carry `-` in `<p>`: inherit the
+            // last phoneme of the preceding note in absolute track order.
+            let mut order: Vec<(i32, usize, usize)> = Vec::new();
+            for (part_index, part) in voice_parts.iter().enumerate() {
+                for (note_index, note) in part.notes.iter().enumerate() {
+                    order.push((
+                        part.position.saturating_add(note.position),
+                        part_index,
+                        note_index,
+                    ));
+                }
+            }
+            order.sort_by_key(|(tick, _, _)| *tick);
+            let mut prev_last: Option<String> = None;
+            for (_, part_index, note_index) in order {
+                let note = &mut voice_parts[part_index].notes[note_index];
+                let raw = note.engine_settings.v4_phonemes.clone().unwrap_or_default();
+                let tokens: Vec<&str> = raw.split_whitespace().collect();
+                if tokens.iter().any(|token| *token == "-") {
+                    let mut out: Vec<String> = Vec::with_capacity(tokens.len());
+                    for token in tokens {
+                        if token == "-" {
+                            if let Some(previous) = &prev_last {
+                                out.push(previous.clone());
+                            }
+                        } else {
+                            out.push(token.to_owned());
+                        }
+                    }
+                    note.engine_settings.v4_phonemes = Some(out.join(" "));
+                    if let Some(last) = out.last() {
+                        prev_last = Some(last.clone());
+                    }
+                } else if let Some(last) = tokens.last() {
+                    prev_last = Some((*last).to_owned());
+                }
+            }
+            let mut track = Track::new(name, voice_parts);
+            if let Some(gain_db) = mixer_gains.get(&track_tno) {
+                track.volume = (10.0_f64).powf(*gain_db as f64 / 20.0) as f32;
+            }
+            track.engine_id = crate::model::V4_ENGINE_ID.to_owned();
+            track.engine_selected = true;
+            track.phonemizer = "v4-lyrics".to_owned();
+            track.engine_settings.v4_resolution = Some(resolution);
+            if let Some((singer_name, singer_id)) = track_singer {
+                if !singer_name.is_empty() {
+                    track.singer_name = Some(singer_name);
+                }
+                if !singer_id.is_empty() {
+                    track.singer_id = Some(singer_id);
+                }
+            }
+            project.tracks.push(track);
         }
     }
     if project.tracks.is_empty() {

@@ -359,7 +359,10 @@ impl FreeloidApp {
                         }
                         if matches!(tool, Draw | DrawPlus) {
                             ui.menu_button("▾", |ui| {
-                                for (mode, title) in [(Draw, tr!("controls.pen", "Pen")), (DrawPlus, tr!("controls.pen_plus", "Pen plus"))] {
+                                for (mode, title) in [
+                                    (Draw, tr!("controls.pen", "Pen")),
+                                    (DrawPlus, tr!("controls.pen_plus", "Pen plus")),
+                                ] {
                                     if ui
                                         .selectable_value(&mut self.piano_tool, mode, title)
                                         .clicked()
@@ -423,7 +426,11 @@ impl FreeloidApp {
                             format!("1/{}", 1920 / self.snap_ticks)
                         })
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.snap_ticks, 1, tr!("controls.snap_off", "Off"));
+                            ui.selectable_value(
+                                &mut self.snap_ticks,
+                                1,
+                                tr!("controls.snap_off", "Off"),
+                            );
                             for d in [1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128] {
                                 ui.selectable_value(
                                     &mut self.snap_ticks,
@@ -586,7 +593,10 @@ impl FreeloidApp {
             }
             if explicit_meter
                 && ui
-                    .button(tr!("controls.remove_time_signature", "Remove time signature"))
+                    .button(tr!(
+                        "controls.remove_time_signature",
+                        "Remove time signature"
+                    ))
                     .clicked()
             {
                 self.project.meters.remove(&bar);
@@ -598,10 +608,11 @@ impl FreeloidApp {
             markers.insert(m.tick, format!("{}/{} ", m.numerator, m.denominator));
         }
         for (&tick, &bpm) in &self.project.tempos {
-            markers
-                .entry(tick)
-                .or_default()
-                .push_str(&tr!("controls.bpm_marker", "{bpm} BPM", bpm = bpm));
+            markers.entry(tick).or_default().push_str(&tr!(
+                "controls.bpm_marker",
+                "{bpm} BPM",
+                bpm = bpm
+            ));
         }
         for (tick, text) in markers {
             let x = r.left() + (tick as f32 - scroll) * scale;

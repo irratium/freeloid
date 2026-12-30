@@ -1109,6 +1109,33 @@ pub fn load_installed_voicebank(root: &Path) -> Result<Voicebank, InstallError> 
 /// Discover installed UTAU voicebanks directly under an application bank
 /// directory. The engine owns the on-disk layout rules; callers own progress
 /// presentation and the resulting catalog lifecycle.
+fn contains_v7_package(root: &Path) -> bool {
+    let mut stack = vec![root.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(directory) = stack.pop() {
+        visited += 1;
+        if visited > 128 {
+            return false;
+        }
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                stack.push(entry.path());
+            } else if entry
+                .file_name()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".vmanifest")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn contains_v6_package(root: &Path) -> bool {
     let mut stack = vec![root.to_path_buf()];
     let mut visited = 0usize;
@@ -1150,8 +1177,10 @@ pub fn scan_installed_voicebanks(
                 && !name.starts_with('.')
                 && !lower.starts_with("synthv-")
                 && !lower.starts_with("v6-")
+                && !lower.starts_with("v7-")
                 && !path.join("voice.nofs").is_file()
                 && !contains_v6_package(&path)
+                && !contains_v7_package(&path)
         })
         .collect::<Vec<_>>();
 
@@ -2206,6 +2235,28 @@ mod tests {
         fs::write(
             root.join("v6-HATSUNE/package/character.txt"),
             "name=V6 bank\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("v7-Kazehiki/package")).unwrap();
+        fs::write(
+            root.join("v7-Kazehiki/package/Kazehiki.vmanifest"),
+            "Format=vocaloid/7/voice-bank-manifest.v1",
+        )
+        .unwrap();
+        fs::write(
+            root.join("v7-Kazehiki/package/character.txt"),
+            "name=V7 prefixed bank\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("KazehikiV_V7.0")).unwrap();
+        fs::write(
+            root.join("KazehikiV_V7.0/Kazehiki.vmanifest"),
+            "Format=vocaloid/7/voice-bank-manifest.v1",
+        )
+        .unwrap();
+        fs::write(
+            root.join("KazehikiV_V7.0/character.txt"),
+            "name=V7 manifest bank\n",
         )
         .unwrap();
         fs::write(root.join("not-a-directory.txt"), "ignored").unwrap();

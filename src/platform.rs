@@ -27,9 +27,7 @@ mod windows {
         // Suppress system modal error boxes for missing optional DLLs/files.
         // The app reports its own startup error instead of hanging on a dialog.
         unsafe {
-            SetErrorMode(
-                SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX,
-            );
+            SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         }
     }

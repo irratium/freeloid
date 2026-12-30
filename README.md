@@ -11,7 +11,7 @@
 
 <p align="center">
   <strong>Open-source vocal synthesizer and piano-roll arrangement editor, written in Rust.</strong><br>
-  In-process UTAU, Synthesizer V, and VOCALOID6 engines in one fast native desktop workspace.
+  In-process UTAU, Synthesizer V, VOCALOID4, VOCALOID6, and VOCALOID7 engines in one fast native desktop workspace.
 </p>
 
 <p align="center">
@@ -34,13 +34,13 @@
 
 ## Overview
 
-**Freeloid** is a free, open-source desktop vocal synthesizer and piano-roll arrangement editor written in Rust. It brings **UTAU**, **Synthesizer V**, and **VOCALOID6** together in one native workspace: import vocal projects, arrange parts and audio, shape lyrics, phonemes, pitch, vibrato and expression curves, play the engine-rendered keyboard, and bounce a finished mix — without external resampler executables, DLLs, or renderer subprocesses.
+**Freeloid** is a free, open-source desktop vocal synthesizer and piano-roll arrangement editor written in Rust. It brings **UTAU**, **Synthesizer V**, **VOCALOID4**, **VOCALOID6**, and **VOCALOID7** together in one native workspace: import vocal projects, arrange parts and audio, shape lyrics, phonemes, pitch, vibrato and expression curves, play the engine-rendered keyboard, and bounce a finished mix — without external resampler executables, DLLs, or renderer subprocesses.
 
-Designed for speed and a familiar editor workflow inspired by [OpenUtau](https://github.com/openutau/OpenUtau), Freeloid streams phrase rendering on background workers, keeps hot caches bounded, and updates the mix live while you edit. Whether you are tuning a UTAU voicebank, writing for a Synthesizer V voice, or working with VOCALOID6 packages, everything stays inside a single desktop application.
+Designed for speed and a familiar editor workflow inspired by [OpenUtau](https://github.com/openutau/OpenUtau), Freeloid streams phrase rendering on background workers, keeps hot caches bounded, and updates the mix live while you edit. Whether you are tuning a UTAU voicebank, writing for a Synthesizer V voice, or working with VOCALOID4 or VOCALOID6 packages, everything stays inside a single desktop application.
 
 Explore downloads, engine progress, and project news at **[freeloid.com](https://freeloid.com/)**.
 
-- **Three voice engines in one workspace:** UTAU, Synthesizer V, and VOCALOID6.
+- **Five voice engines in one workspace:** UTAU, Synthesizer V, VOCALOID4, VOCALOID6, and VOCALOID7.
 - **Fast, exact keyboard preview:** every piano key renders its real pitch through the active engine.
 - **Non-blocking phrase rendering:** phrases are prepared, cached, and streamed to a persistent audio output stream.
 - **Broad format support:** import, edit, and export across UTAU, VOCALOID, Synthesizer V, CeVIO, TuneLab, Piapro, VoiSona, MusicXML, MIDI, and more.
@@ -54,6 +54,7 @@ Explore downloads, engine progress, and project news at **[freeloid.com](https:/
 | --- | --- | --- |
 | <img src="assets/utau.png" width="32" height="32" alt="UTAU icon"> **UTAU** | `utau` | Rust UTAU / WORLD / worldline renderer. Loads UTAU voicebanks (`character.txt` / `character.yaml`, `oto.ini`, aliases, colors), supports Default, Japanese VCV, CVVC, and Presamp phonemizers, UTAU expression flags, phrase rendering, and bounded LRU caches. |
 | <img src="assets/synthv.png" width="32" height="32" alt="Synthesizer V icon"> **Synthesizer V** | `synthv` | Embedded in-process SynthV runtime (DNNI voice models). Imports `.svpk` voicebanks, renders phrases with neural networks and vocoder, supports lyric/phoneme languages from the loaded voice, auto language detection, style weights, acoustic/pitch seeds, model identity, and voice settings. |
+| <img src="assets/v4.png" width="32" height="32" alt="VOCALOID4 icon"> **VOCALOID4** | `v4` | In-process clean-room Rust DSE4 renderer. Imports clean VOCALOID4 voicebank archives (`.tar.xz` / `.zip` with `voicebank.json`, `.ddb`, `.ddi`, `.vvd`, icon/portrait, breaths), supports Japanese and English lyrics, tuning, vibrato, pitch curves, and cached phrase rendering. |
 | <img src="assets/v6.png" width="32" height="32" alt="VOCALOID6 icon"> **VOCALOID6** | `v6` | In-process Rust port of the OpenV6 renderer. Imports VOCALOID6 voicebank ZIP packages (`v6.yaml`, `bank.json`, `.vtb2`, `.vpit`, `.vtmg`), supports Japanese / English / Chinese, speaker selection, AI parameters, vibrato, breaths, and runtime AVX2/FMA dispatch with a scalar fallback. |
 | <img src="assets/v6.png" width="32" height="32" alt="VOCALOID7 icon"> **VOCALOID7** | `v7` | In-process Rust port of the OpenV7 renderer. Imports clean VOCALOID7 voicebank ZIP packages (`.vmanifest`, `.vtb2`, `.vpit`, optional `VOCALOID7.vtmg`), supports voice types/styles, speaker rows, languages, AI note parameters, vibrato, and the VOCALOID7 acoustic/vocoder stack. |
 
@@ -100,6 +101,7 @@ Supported package types:
 
 - **UTAU:** voicebank folders or ZIP archives with `character.txt`/`character.yaml`, `oto.ini`, samples, and optional portraits.
 - **Synthesizer V:** `.svpk` archives and `voice.nofs` models.
+- **VOCALOID4:** clean `.tar.xz`/`.zip` voicebank archives with `voicebank.json`, `.ddb`, `.ddi`, `.vvd`, optional icon/portrait images, and optional breath audio files. Installing `.tar.xz` shows byte-level unpack progress.
 - **VOCALOID6:** voicebank ZIP archives containing `v6.yaml` and `bank.json` packages.
 
 - **Online voicebank catalog:** open **Tools → Voicebank catalog…** to browse published UTAU, SynthV and VOCALOID6 voicebanks and install them directly. Downloaded catalog voicebanks are checked for updates in the background (one lightweight request, cached for several hours) and can be updated with one click; update notices also appear in the toolbar.
@@ -147,7 +149,7 @@ Freeloid uses its own normalized project model. Importers read external projects
 ### Audio
 
 - **Import as audio clips/tracks:** WAV, MP1/MP2/MP3, OGG/OGA, FLAC, AAC, M4A, MP4, AIFF/AIF, CAF, WebM, MKV, MOV, M4V.
-- **Bounce to WAV:** choose any subset of tracks in the Bounce panel, render non-blocking with live progress, up to 10 minutes. Native SynthV/VOCALOID6 sessions export stereo float WAV; UTAU sessions export mono 16-bit PCM at 44.1 kHz.
+- **Bounce to WAV:** choose any subset of tracks in the Bounce panel, render non-blocking with live progress, up to 10 minutes. Native SynthV/VOCALOID4/VOCALOID6 sessions export stereo float WAV; UTAU sessions export mono 16-bit PCM at 44.1 kHz.
 
 ### Command-line rendering
 
@@ -252,6 +254,7 @@ Development and test profiles disable debug info and incremental compilation via
 ├── engines/
 │   ├── utau/              # UTAU / WORLD voicebank engine
 │   ├── synthv/             # Embedded Synthesizer V runtime
+│   ├── v4/                 # Embedded VOCALOID4 (DSE4) runtime
 │   ├── v6/                 # Embedded VOCALOID6 runtime
 │   ├── v7/                 # Embedded VOCALOID7 runtime
 │   └── g2p/                # Shared English G2P model and language helpers
@@ -272,7 +275,8 @@ Third-party sources and derivative notices are documented in [ATTRIBUTION.md](AT
 
 - **Interface:** based on the [OpenUtau](https://github.com/openutau/OpenUtau) interface and workflow.
 - **UTAU / WORLD:** [OpenUtau](https://github.com/openutau/OpenUtau), [WORLD](https://github.com/mmorise/World) — see `engines/utau/NOTICE.md`.
-- **Synthesizer V:** [OpenSV](https://github.com/MetaMikuAI/OpenSV), [rynthv](https://github.com/cubeww/rynthv) — see `engines/synthv/NOTICE.md`.
+- **Synthesizer V:** [rynthv](https://github.com/cubeww/rynthv) — see `engines/synthv/NOTICE.md`.
+- **VOCALOID4:** clean-room Rust DSE4 synthesis core — see `engines/v4/NOTICE.md`.
 - **VOCALOID6:** [BudweiserLinuxPort](https://github.com/zeniadiemond-coder/BudweiserLinuxPort) — see `engines/v6/NOTICE.md`.
 - **G2P assets:** CMUdict and OpenSV — see `engines/g2p/NOTICE.md`.
 - **UI font:** Inter, SIL Open Font License 1.1 — see `assets/fonts/OFL-Inter.txt`.

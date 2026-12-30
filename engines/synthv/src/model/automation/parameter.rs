@@ -1,0 +1,88 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Parameter {
+    Pitch,
+    Vibrato,
+    Loudness,
+    Tension,
+    Breathiness,
+    Voicing,
+    Gender,
+    ToneShift,
+    Mouth,
+}
+
+impl Parameter {
+    pub const ALL: [Self; 9] = [
+        Self::Pitch,
+        Self::Vibrato,
+        Self::Loudness,
+        Self::Tension,
+        Self::Breathiness,
+        Self::Voicing,
+        Self::Gender,
+        Self::ToneShift,
+        Self::Mouth,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Pitch => "pitchDelta",
+            Self::Vibrato => "vibratoEnv",
+            Self::Loudness => "loudness",
+            Self::Tension => "tension",
+            Self::Breathiness => "breathiness",
+            Self::Voicing => "voicing",
+            Self::Gender => "gender",
+            Self::ToneShift => "toneShift",
+            Self::Mouth => "mouthOpening",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|parameter| parameter.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pitch => "Pitch deviation",
+            Self::Vibrato => "Vibrato envelope",
+            Self::Loudness => "Loudness",
+            Self::Tension => "Tension",
+            Self::Breathiness => "Breathiness",
+            Self::Voicing => "Voicing",
+            Self::Gender => "Gender",
+            Self::ToneShift => "Tone shift",
+            Self::Mouth => "Mouth",
+        }
+    }
+
+    pub fn range(self) -> (f64, f64) {
+        match self {
+            Self::Pitch => (-1200.0, 1200.0),
+            Self::Loudness => (-48.0, 12.0),
+            Self::ToneShift => (-400.0, 400.0),
+            Self::Vibrato => (0.0, 2.0),
+            Self::Voicing => (0.0, 1.0),
+            Self::Tension | Self::Breathiness | Self::Gender | Self::Mouth => (-1.0, 1.0),
+        }
+    }
+
+    pub fn default_value(self) -> f64 {
+        match self {
+            Self::Vibrato | Self::Voicing => 1.0,
+            _ => 0.0,
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Pitch | Self::ToneShift => "cents",
+            Self::Loudness => "dB",
+            _ => "",
+        }
+    }
+}

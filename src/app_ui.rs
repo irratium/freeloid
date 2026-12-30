@@ -5,9 +5,43 @@ fn menu_label(label: String, shortcut: &str) -> String {
     format!("{label:<30} {shortcut}")
 }
 
+pub(crate) const INSTALL_PROGRESS_WINDOW_SIZE: Vec2 = Vec2::new(400., 92.);
+
+pub(crate) fn show_install_progress_window(
+    ctx: &egui::Context,
+    id: &str,
+    title: String,
+    label: String,
+    progress: f32,
+) -> Option<egui::Rect> {
+    egui::Window::new(title)
+        .id(egui::Id::unique(id))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .fixed_size(INSTALL_PROGRESS_WINDOW_SIZE)
+        .show(ctx, |ui| {
+            let inner = egui::vec2(
+                INSTALL_PROGRESS_WINDOW_SIZE.x - 14.,
+                INSTALL_PROGRESS_WINDOW_SIZE.y - 14.,
+            );
+            ui.set_min_size(inner);
+            ui.set_max_size(inner);
+            ui.spacing_mut().item_spacing.y = 8.;
+            ui.add(egui::Label::new(label).truncate());
+            ui.add(
+                egui::ProgressBar::new(progress.clamp(0., 1.))
+                    .fill(accent_primary())
+                    .desired_width(ui.available_width().max(0.)),
+            );
+        })
+        .map(|result| result.response.rect)
+}
+
 fn localized_engine_setting_label(id: &str, label: &str) -> String {
     match id {
-        "synthv.language" | "v6.language" | "v7.language" => {
+        "synthv.language" | "v4.language" | "v6.language" | "v7.language" => {
             tr!("engine_setting.language", "Language")
         }
         "synthv.seed" => tr!("engine_setting.acoustic_seed", "Acoustic seed"),
@@ -97,22 +131,29 @@ fn localized_phonemizer_name(name: &str) -> String {
     match name {
         "Default Phonemizer" => tr!("phonemizer.default", "Default Phonemizer"),
         "Japanese VCV Phonemizer (legacy)" => {
-            tr!("phonemizer.japanese_vcv", "Japanese VCV Phonemizer (legacy)")
+            tr!(
+                "phonemizer.japanese_vcv",
+                "Japanese VCV Phonemizer (legacy)"
+            )
         }
         "Japanese CVVC Phonemizer (legacy)" => {
-            tr!("phonemizer.japanese_cvvc", "Japanese CVVC Phonemizer (legacy)")
+            tr!(
+                "phonemizer.japanese_cvvc",
+                "Japanese CVVC Phonemizer (legacy)"
+            )
         }
         "Japanese Presamp Phonemizer" => {
             tr!("phonemizer.japanese_presamp", "Japanese Presamp Phonemizer")
         }
         "SynthV phone input" => tr!("phonemizer.synthv_phone_input", "SynthV phone input"),
+        "VOCALOID4 lyrics" => tr!("phonemizer.v4_lyrics", "VOCALOID4 lyrics"),
         "VOCALOID6 lyrics" => tr!("phonemizer.v6_lyrics", "VOCALOID6 lyrics"),
         "VOCALOID7 lyrics" => tr!("phonemizer.v7_lyrics", "VOCALOID7 lyrics"),
         other => other.to_owned(),
     }
 }
 
-const ENGINE_PICKER_TILE_HEIGHT: f32 = 196.0;
+const ENGINE_PICKER_TILE_HEIGHT: f32 = 108.0;
 const ENGINE_PICKER_TILE_GAP: f32 = 2.0;
 
 fn engine_picker_tile(
@@ -126,6 +167,27 @@ fn engine_picker_tile(
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
+        let label_color = if selected {
+            Color32::WHITE
+        } else {
+            Color32::from_gray(215)
+        };
+        let max_label_width = (rect.width() - 12.).max(12.);
+        let base_label_size = 14.;
+        let measured_width = ui
+            .painter()
+            .layout_no_wrap(
+                label.to_owned(),
+                egui::FontId::proportional(base_label_size),
+                label_color,
+            )
+            .size()
+            .x;
+        let label_size = if measured_width > max_label_width {
+            (base_label_size * max_label_width / measured_width).max(9.)
+        } else {
+            base_label_size
+        };
         let fill = if selected {
             accent_primary().linear_multiply(0.32)
         } else if hovered {
@@ -168,12 +230,8 @@ fn engine_picker_tile(
             Pos2::new(rect.center().x, label_y),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::proportional(15.),
-            if selected {
-                Color32::WHITE
-            } else {
-                Color32::from_gray(215)
-            },
+            egui::FontId::proportional(label_size),
+            label_color,
         );
     }
     response
@@ -192,6 +250,8 @@ impl eframe::App for FreeloidApp {
         self.poll_voicebank_delete();
         self.poll_synthv_import(&ctx);
         self.poll_synthv_banks(&ctx);
+        self.poll_v4_import(&ctx);
+        self.poll_v4_banks(&ctx);
         self.poll_v6_import(&ctx);
         self.poll_v6_banks(&ctx);
         self.poll_v7_import(&ctx);
@@ -241,6 +301,9 @@ impl eframe::App for FreeloidApp {
         }
         if !self.synthv_banks_scanned {
             self.scan_synthv_banks();
+        }
+        if !self.v4_banks_scanned {
+            self.scan_v4_banks();
         }
         if !self.v6_banks_scanned {
             self.scan_v6_banks();
@@ -368,30 +431,21 @@ impl eframe::App for FreeloidApp {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button(tr!("menu.file", "File"), |ui| {
                     if ui
-                        .button(menu_label(
-                            tr!("menu.new", "New project"),
-                            "Ctrl+N",
-                        ))
+                        .button(menu_label(tr!("menu.new", "New project"), "Ctrl+N"))
                         .clicked()
                     {
                         self.new_project();
                         ui.close();
                     }
                     if ui
-                        .button(menu_label(
-                            tr!("menu.open", "Open project…"),
-                            "Ctrl+O",
-                        ))
+                        .button(menu_label(tr!("menu.open", "Open project…"), "Ctrl+O"))
                         .clicked()
                     {
                         self.open();
                         ui.close();
                     }
                     if ui
-                        .button(menu_label(
-                            tr!("menu.save", "Save project..."),
-                            "Ctrl+S",
-                        ))
+                        .button(menu_label(tr!("menu.save", "Save project..."), "Ctrl+S"))
                         .clicked()
                     {
                         self.save();
@@ -399,27 +453,24 @@ impl eframe::App for FreeloidApp {
                     }
                     ui.separator();
                     if ui
-                        .button(tr!(
-                            "menu.import",
-                            "Import any vocal synth format..."
-                        ))
+                        .button(tr!("menu.import", "Import any vocal synth format..."))
                         .clicked()
                     {
                         self.open();
                         ui.close();
                     }
                     if ui
-                        .button(tr!(
-                            "menu.export",
-                            "Export any vocal synth format..."
-                        ))
+                        .button(tr!("menu.export", "Export any vocal synth format..."))
                         .clicked()
                     {
                         self.show_export_picker = true;
                         ui.close();
                     }
                     ui.separator();
-                    if ui.button(tr!("menu.import_audio", "Import audio…")).clicked() {
+                    if ui
+                        .button(tr!("menu.import_audio", "Import audio…"))
+                        .clicked()
+                    {
                         self.import_audio();
                         ui.close();
                     }
@@ -428,10 +479,7 @@ impl eframe::App for FreeloidApp {
                     if ui
                         .add_enabled(
                             !self.undo_stack.is_empty(),
-                            egui::Button::new(menu_label(
-                                tr!("menu.undo", "Undo"),
-                                "Ctrl+Z",
-                            )),
+                            egui::Button::new(menu_label(tr!("menu.undo", "Undo"), "Ctrl+Z")),
                         )
                         .clicked()
                     {
@@ -441,10 +489,7 @@ impl eframe::App for FreeloidApp {
                     if ui
                         .add_enabled(
                             !self.redo_stack.is_empty(),
-                            egui::Button::new(menu_label(
-                                tr!("menu.redo", "Redo"),
-                                "Ctrl+Y",
-                            )),
+                            egui::Button::new(menu_label(tr!("menu.redo", "Redo"), "Ctrl+Y")),
                         )
                         .clicked()
                     {
@@ -540,20 +585,14 @@ impl eframe::App for FreeloidApp {
                 {
                     self.open_voicebank_catalog();
                     self.voice_catalog.start_update_all();
-                    self.status =
-                        tr!("status.updating_voicebanks", "Updating voicebanks…");
+                    self.status = tr!("status.updating_voicebanks", "Updating voicebanks…");
                 }
             });
             ui.separator();
             ui.horizontal(|ui| {
-                if controls::icon(
-                    ui,
-                    11,
-                    false,
-                    &tr!("toolbar.seek_start", "Seek to start"),
-                )
-                .clicked()
-            {
+                if controls::icon(ui, 11, false, &tr!("toolbar.seek_start", "Seek to start"))
+                    .clicked()
+                {
                     self.seek(0.);
                     self.piano_scroll = 0.;
                     self.arrangement_scroll = 0.;
@@ -577,25 +616,14 @@ impl eframe::App for FreeloidApp {
                     self.playing = false;
                     self.playhead = 0.;
                 }
-                if controls::icon(
-                    ui,
-                    14,
-                    false,
-                    &tr!("toolbar.seek_end", "Seek to end"),
-                )
-                .clicked()
-            {
+                if controls::icon(ui, 14, false, &tr!("toolbar.seek_end", "Seek to end")).clicked()
+                {
                     self.seek(self.project.end() as f32);
                 }
                 ui.separator();
-                if controls::icon(
-                    ui,
-                    15,
-                    self.loop_playback,
-                    &tr!("toolbar.loop", "Loop"),
-                )
-                .clicked()
-            {
+                if controls::icon(ui, 15, self.loop_playback, &tr!("toolbar.loop", "Loop"))
+                    .clicked()
+                {
                     self.loop_playback = !self.loop_playback;
                 }
                 if controls::icon(
@@ -605,7 +633,7 @@ impl eframe::App for FreeloidApp {
                     &tr!("toolbar.metronome", "Metronome"),
                 )
                 .clicked()
-            {
+                {
                     self.project.metronome = !self.project.metronome;
                 }
                 accent_checkbox(
@@ -794,6 +822,7 @@ impl eframe::App for FreeloidApp {
             let mut singer_picker_open = self.show_singer_picker;
             let engine_logo = self.engine_texture(&ctx);
             let synthv_logo = self.synthv_texture(&ctx);
+            let vocaloid4_logo = self.vocaloid4_texture(&ctx);
             let vocaloid6_logo = self.vocaloid6_texture(&ctx);
             let vocaloid7_logo = self.vocaloid7_texture(&ctx);
             let fallback_logo = self.fallback_logo_texture(&ctx);
@@ -834,6 +863,19 @@ impl eframe::App for FreeloidApp {
                         default_phonemizer: None,
                     })
                     .collect::<Vec<_>>(),
+                Ok(engine::Backend::V4) => self
+                    .v4_banks
+                    .iter()
+                    .map(|bank| freeloid_engine_api::VoiceChoice {
+                        engine_id: self.new_track_engine_id.clone(),
+                        name: bank.name.clone(),
+                        root_path: bank.root.clone(),
+                        voice_path: bank.voice_path.clone(),
+                        subtitle: tr!("picker.v4_voicebank", "VOCALOID4 voicebank"),
+                        artwork_path: bank.profile.clone().or(bank.portrait.clone()),
+                        default_phonemizer: None,
+                    })
+                    .collect::<Vec<_>>(),
                 Ok(engine::Backend::V6) => self
                     .v6_banks
                     .iter()
@@ -865,196 +907,206 @@ impl eframe::App for FreeloidApp {
             let mut voicebank_context_action = None;
             let mut close_singer_picker = false;
             let mut open_catalog_from_picker = false;
-            let singer_window = egui::Window::new(tr!("arrangement.select_singer", "Select singer"))
-                .id(egui::Id::unique("select_singer_modal"))
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .title_bar(false)
-                .open(&mut singer_picker_open)
-                .collapsible(false)
-                .resizable(false)
-                .fixed_size(egui::vec2(460., SINGER_PICKER_WINDOW_HEIGHT))
-                .show(&ctx, |ui| {
-                    ui.set_min_size(egui::vec2(440., SINGER_PICKER_WINDOW_HEIGHT - 14.));
-                    ui.horizontal(|ui| {
-                        ui.heading(tr!("arrangement.select_singer", "Select singer"));
-                        let button_size = egui::vec2(32., 32.);
-                        ui.add_space((ui.available_width() - button_size.x).max(0.));
-                        if ui
-                            .add_sized(
-                                button_size,
-                                egui::Button::new(egui::RichText::new("×").size(24.))
-                                    .corner_radius(egui::CornerRadius::same(7)),
-                            )
-                            .on_hover_text(tr!("common.close", "Close"))
-                            .clicked()
-                        {
-                            close_singer_picker = true;
-                        }
-                    });
-                    ui.separator();
-                    ui.heading(tr!("picker.choose_engine", "Choose a voice engine"));
-                    ui.add_space(12.);
-                    let engine_buttons: [(&str, Option<&str>, Option<&egui::TextureHandle>); 4] = [
-                        (
-                            "UTAU",
-                            Some(UTAU_ENGINE_ID),
-                            engine_logo.as_ref().or(fallback_logo.as_ref()),
-                        ),
-                        (
-                            "Synthesizer V",
-                            Some(model::SYNTHV_ENGINE_ID),
-                            synthv_logo.as_ref().or(fallback_logo.as_ref()),
-                        ),
-                        (
-                            "VOCALOID6",
-                            Some(model::V6_ENGINE_ID),
-                            vocaloid6_logo.as_ref().or(fallback_logo.as_ref()),
-                        ),
-                        (
-                            "VOCALOID7",
-                            Some(model::V7_ENGINE_ID),
-                            vocaloid7_logo.as_ref().or(fallback_logo.as_ref()),
-                        ),
-                    ];
-                    let available_width = ui.available_width();
-                    let tile_size = egui::vec2(
-                        (available_width - ENGINE_PICKER_TILE_GAP * 3.) / 4.,
-                        ENGINE_PICKER_TILE_HEIGHT,
-                    );
-                    ui.scope(|ui| {
-                        ui.spacing_mut().item_spacing.x = ENGINE_PICKER_TILE_GAP;
+            let singer_window =
+                egui::Window::new(tr!("arrangement.select_singer", "Select singer"))
+                    .id(egui::Id::unique("select_singer_modal"))
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .title_bar(false)
+                    .open(&mut singer_picker_open)
+                    .collapsible(false)
+                    .resizable(false)
+                    .fixed_size(egui::vec2(460., SINGER_PICKER_WINDOW_HEIGHT))
+                    .show(&ctx, |ui| {
+                        ui.set_min_size(egui::vec2(440., SINGER_PICKER_WINDOW_HEIGHT - 14.));
+                        ui.set_max_size(egui::vec2(440., SINGER_PICKER_WINDOW_HEIGHT - 14.));
                         ui.horizontal(|ui| {
-                            for (label, engine_id, texture) in engine_buttons {
-                                let selected = engine_id
-                                    .is_some_and(|id| self.new_track_engine_id == id);
-                                let response =
-                                    engine_picker_tile(ui, label, texture, selected, tile_size);
-                                if response.clicked() {
-                                    if let Some(id) = engine_id {
-                                        self.engine_picker_notice = None;
-                                        self.new_track_engine_id = id.to_owned();
-                                        self.last_selected_engine_id = id.to_owned();
-                                        if !self.creating_track_from_singer_picker
-                                            && self
-                                                .singer_target_track
-                                                .and_then(|index| {
-                                                    self.project.tracks.get(index)
-                                                })
-                                                .is_some_and(|track| track.engine_id != id)
-                                        {
-                                            self.snapshot();
-                                            if let Err(error) = self.select_engine_for_track(
-                                                self.singer_target_track.unwrap(),
-                                                id,
-                                            ) {
-                                                self.status = error;
-                                            }
-                                        }
-                                    } else {
-                                        let message = tr!(
-                                            "picker.engine_not_ready",
-                                            "{label} engine is not ready yet",
-                                            label = label
-                                        );
-                                        self.status = message.clone();
-                                        self.engine_picker_notice = Some(message);
-                                    }
-                                }
+                            ui.heading(tr!("arrangement.select_singer", "Select singer"));
+                            let button_size = egui::vec2(32., 32.);
+                            ui.add_space((ui.available_width() - button_size.x).max(0.));
+                            if ui
+                                .add_sized(
+                                    button_size,
+                                    egui::Button::new(egui::RichText::new("×").size(24.))
+                                        .corner_radius(egui::CornerRadius::same(7)),
+                                )
+                                .on_hover_text(tr!("common.close", "Close"))
+                                .clicked()
+                            {
+                                close_singer_picker = true;
                             }
                         });
-                    });
-                    if let Some(notice) = &self.engine_picker_notice {
-                        ui.add_space(8.);
-                        ui.colored_label(Color32::from_rgb(0xF2, 0xC9, 0x4C), notice);
-                    }
-                    ui.add_space(8.);
-                    if !self.creating_track_from_singer_picker {
-                    ui.separator();
-                    ui.heading(tr!("picker.selection", "Selection"));
-                    ui.horizontal(|ui| {
-                        let all_tracks = accent_checkbox(
-                            ui,
-                            &mut self.assign_singer_to_all_tracks,
-                            &tr!("picker.all_tracks", "All tracks"),
+                        ui.separator();
+                        ui.heading(tr!("picker.choose_engine", "Choose a voice engine"));
+                        ui.add_space(12.);
+                        let engine_buttons: [(&str, Option<&str>, Option<&egui::TextureHandle>);
+                            5] = [
+                            (
+                                "UTAU",
+                                Some(UTAU_ENGINE_ID),
+                                engine_logo.as_ref().or(fallback_logo.as_ref()),
+                            ),
+                            (
+                                "SynthV",
+                                Some(model::SYNTHV_ENGINE_ID),
+                                synthv_logo.as_ref().or(fallback_logo.as_ref()),
+                            ),
+                            (
+                                "VOCALOID4",
+                                Some(model::V4_ENGINE_ID),
+                                vocaloid4_logo.as_ref().or(fallback_logo.as_ref()),
+                            ),
+                            (
+                                "VOCALOID6",
+                                Some(model::V6_ENGINE_ID),
+                                vocaloid6_logo.as_ref().or(fallback_logo.as_ref()),
+                            ),
+                            (
+                                "VOCALOID7",
+                                Some(model::V7_ENGINE_ID),
+                                vocaloid7_logo.as_ref().or(fallback_logo.as_ref()),
+                            ),
+                        ];
+                        let available_width = ui.available_width();
+                        let tile_size = egui::vec2(
+                            (available_width - ENGINE_PICKER_TILE_GAP * 4.) / 5.,
+                            ENGINE_PICKER_TILE_HEIGHT,
                         );
-                        let all_tracks_changed = all_tracks.changed();
-                        all_tracks.on_hover_text(tr!(
-                            "picker.all_tracks_hover",
-                            "Apply the selected voice to existing tracks"
-                        ));
-                        if all_tracks_changed && !self.assign_singer_to_all_tracks {
-                            self.override_singer_engine = false;
-                        }
-                        if self.assign_singer_to_all_tracks {
-                            accent_checkbox(
-                                ui,
-                                &mut self.override_singer_engine,
-                                &tr!("picker.override_engine", "Override engine"),
-                            )
-                            .on_hover_text(tr!(
-                                "picker.override_engine_hover",
-                                "Change every voice track to the selected voice engine"
-                            ));
-                        }
-                    });
-                    ui.separator();
-                    }
-                    if engine::find(&self.new_track_engine_id)
-                        .is_some_and(|item| item.backend == engine::Backend::Utau)
-                    {
-                        ui.heading(tr!("picker.installed_voicebanks", "Installed voicebanks"));
-                        ui.label(tr!(
-                            "picker.drop_zip",
-                            "Drop a ZIP here, or import one from disk."
-                        ));
-                        let fallback_logo = self.fallback_logo_texture(ui.ctx());
-                        egui::ScrollArea::vertical()
-                            .max_height(230.)
-                            .auto_shrink([false, false])
-                            .show_rows(ui, 70., self.voicebanks.len(), |ui, rows| {
-                                for index in rows {
-                                    let image_path = {
-                                        let bank = &self.voicebanks[index];
-                                        bank.info.image.as_ref().map(|image| {
-                                            if image.is_absolute() {
-                                                image.clone()
-                                            } else {
-                                                bank.root.join(image)
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.x = ENGINE_PICKER_TILE_GAP;
+                            ui.horizontal(|ui| {
+                                for (label, engine_id, texture) in engine_buttons {
+                                    let selected =
+                                        engine_id.is_some_and(|id| self.new_track_engine_id == id);
+                                    let response =
+                                        engine_picker_tile(ui, label, texture, selected, tile_size);
+                                    if response.clicked() {
+                                        if let Some(id) = engine_id {
+                                            self.engine_picker_notice = None;
+                                            self.new_track_engine_id = id.to_owned();
+                                            self.last_selected_engine_id = id.to_owned();
+                                            if !self.creating_track_from_singer_picker
+                                                && self
+                                                    .singer_target_track
+                                                    .and_then(|index| {
+                                                        self.project.tracks.get(index)
+                                                    })
+                                                    .is_some_and(|track| track.engine_id != id)
+                                            {
+                                                self.snapshot();
+                                                if let Err(error) = self.select_engine_for_track(
+                                                    self.singer_target_track.unwrap(),
+                                                    id,
+                                                ) {
+                                                    self.status = error;
+                                                }
                                             }
-                                        })
-                                    };
-                                    let texture = image_path
-                                        .as_deref()
-                                        .and_then(|path| self.texture_for_path(ui.ctx(), path));
-                                    let bank = &self.voicebanks[index];
-                                    let selected = self
-                                        .singer_target_track
-                                        .and_then(|track| self.project.tracks.get(track))
-                                        .is_some_and(|track| {
-                                            track.voicebank_path.as_deref() == bank.root.to_str()
-                                        });
-                                    let response = egui::Frame::group(ui.style())
-                                        .fill(if selected {
-                                            accent_primary().linear_multiply(0.30)
                                         } else {
-                                            Color32::from_gray(37)
-                                        })
-                                        .stroke(Stroke::new(
-                                            if selected { 2. } else { 1. },
-                                            if selected {
-                                                accent_hover()
+                                            let message = tr!(
+                                                "picker.engine_not_ready",
+                                                "{label} engine is not ready yet",
+                                                label = label
+                                            );
+                                            self.status = message.clone();
+                                            self.engine_picker_notice = Some(message);
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                        if let Some(notice) = &self.engine_picker_notice {
+                            ui.add_space(8.);
+                            ui.colored_label(Color32::from_rgb(0xF2, 0xC9, 0x4C), notice);
+                        }
+                        ui.add_space(8.);
+                        if !self.creating_track_from_singer_picker {
+                            ui.separator();
+                            ui.heading(tr!("picker.selection", "Selection"));
+                            ui.horizontal(|ui| {
+                                let all_tracks = accent_checkbox(
+                                    ui,
+                                    &mut self.assign_singer_to_all_tracks,
+                                    &tr!("picker.all_tracks", "All tracks"),
+                                );
+                                let all_tracks_changed = all_tracks.changed();
+                                all_tracks.on_hover_text(tr!(
+                                    "picker.all_tracks_hover",
+                                    "Apply the selected voice to existing tracks"
+                                ));
+                                if all_tracks_changed && !self.assign_singer_to_all_tracks {
+                                    self.override_singer_engine = false;
+                                }
+                                if self.assign_singer_to_all_tracks {
+                                    accent_checkbox(
+                                        ui,
+                                        &mut self.override_singer_engine,
+                                        &tr!("picker.override_engine", "Override engine"),
+                                    )
+                                    .on_hover_text(tr!(
+                                        "picker.override_engine_hover",
+                                        "Change every voice track to the selected voice engine"
+                                    ));
+                                }
+                            });
+                            ui.separator();
+                        }
+                        if engine::find(&self.new_track_engine_id)
+                            .is_some_and(|item| item.backend == engine::Backend::Utau)
+                        {
+                            ui.heading(tr!("picker.installed_voicebanks", "Installed voicebanks"));
+                            ui.label(tr!(
+                                "picker.drop_zip",
+                                "Drop a ZIP here, or import one from disk."
+                            ));
+                            let fallback_logo = self.fallback_logo_texture(ui.ctx());
+                            let list_height = (ui.available_height() - 46.).max(96.);
+                            egui::ScrollArea::vertical()
+                                .max_height(list_height)
+                                .auto_shrink([false, false])
+                                .show_rows(ui, 70., self.voicebanks.len(), |ui, rows| {
+                                    for index in rows {
+                                        let image_path = {
+                                            let bank = &self.voicebanks[index];
+                                            bank.info.image.as_ref().map(|image| {
+                                                if image.is_absolute() {
+                                                    image.clone()
+                                                } else {
+                                                    bank.root.join(image)
+                                                }
+                                            })
+                                        };
+                                        let texture = image_path
+                                            .as_deref()
+                                            .and_then(|path| self.texture_for_path(ui.ctx(), path));
+                                        let bank = &self.voicebanks[index];
+                                        let selected = self
+                                            .singer_target_track
+                                            .and_then(|track| self.project.tracks.get(track))
+                                            .is_some_and(|track| {
+                                                track.voicebank_path.as_deref()
+                                                    == bank.root.to_str()
+                                            });
+                                        let response = egui::Frame::group(ui.style())
+                                            .fill(if selected {
+                                                accent_primary().linear_multiply(0.30)
                                             } else {
-                                                Color32::from_gray(75)
-                                            },
-                                        ))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.set_min_height(62.);
-                                            ui.set_max_height(62.);
-                                            ui.horizontal(|ui| {
-                                                ui.allocate_ui(egui::vec2(68., 62.), |ui| {
-                                                    if let Some(texture) = texture.as_ref() {
-                                                        ui.add_sized(
+                                                Color32::from_gray(37)
+                                            })
+                                            .stroke(Stroke::new(
+                                                if selected { 2. } else { 1. },
+                                                if selected {
+                                                    accent_hover()
+                                                } else {
+                                                    Color32::from_gray(75)
+                                                },
+                                            ))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.set_min_height(62.);
+                                                ui.set_max_height(62.);
+                                                ui.horizontal(|ui| {
+                                                    ui.allocate_ui(egui::vec2(68., 62.), |ui| {
+                                                        if let Some(texture) = texture.as_ref() {
+                                                            ui.add_sized(
                                                                 [58., 58.],
                                                                 egui::Image::new((
                                                                     texture.id(),
@@ -1064,456 +1116,644 @@ impl eframe::App for FreeloidApp {
                                                                     58., 58.,
                                                                 )),
                                                             );
-                                                    } else if let Some(texture) = fallback_logo.as_ref() {
-                                                        ui.add_sized(
-                                                            [58., 58.],
-                                                            egui::Image::new((
+                                                        } else if let Some(texture) =
+                                                            fallback_logo.as_ref()
+                                                        {
+                                                            ui.add_sized(
+                                                                [58., 58.],
+                                                                egui::Image::new((
+                                                                    texture.id(),
+                                                                    egui::vec2(58., 58.),
+                                                                ))
+                                                                .fit_to_exact_size(egui::vec2(
+                                                                    58., 58.,
+                                                                )),
+                                                            );
+                                                        } else {
+                                                            ui.painter().circle_filled(
+                                                                ui.max_rect().center(),
+                                                                25.,
+                                                                if selected {
+                                                                    accent_primary()
+                                                                } else {
+                                                                    Color32::from_gray(67)
+                                                                },
+                                                            );
+                                                            ui.painter().text(
+                                                                ui.max_rect().center(),
+                                                                egui::Align2::CENTER_CENTER,
+                                                                bank.info
+                                                                    .name
+                                                                    .chars()
+                                                                    .next()
+                                                                    .unwrap_or('?'),
+                                                                egui::FontId::proportional(24.),
+                                                                Color32::WHITE,
+                                                            );
+                                                        }
+                                                    });
+                                                    ui.allocate_ui_with_layout(
+                                                        egui::vec2(
+                                                            (ui.available_width() - 72.).max(96.),
+                                                            58.,
+                                                        ),
+                                                        egui::Layout::top_down(Align::Min),
+                                                        |ui| {
+                                                            ui.set_width(ui.available_width());
+                                                            ui.label(
+                                                                egui::RichText::new(
+                                                                    bank.info.display_name(),
+                                                                )
+                                                                .size(17.)
+                                                                .strong(),
+                                                            );
+                                                            ui.label(
+                                                        bank.info
+                                                            .voice
+                                                            .as_deref()
+                                                            .map(str::to_owned)
+                                                            .unwrap_or_else(|| {
+                                                                tr!(
+                                                                    "picker.singer_fallback",
+                                                                    "Singer"
+                                                                )
+                                                            }),
+                                                    );
+                                                        },
+                                                    );
+                                                });
+                                            })
+                                            .response
+                                            .interact(Sense::click());
+                                        if response.hovered() {
+                                            ui.painter().rect_stroke(
+                                                response.rect,
+                                                4.,
+                                                Stroke::new(1.5, accent_hover()),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        if response.clicked() {
+                                            selected_voice_choice =
+                                                picker_voice_choices.get(index).cloned();
+                                        }
+                                        let folder = self.utau_bank_storage_root(&bank.root);
+                                        response.context_menu(|ui| {
+                                            if ui
+                                                .button(tr!("common.open_folder", "Open folder"))
+                                                .clicked()
+                                            {
+                                                voicebank_context_action =
+                                                    Some(VoicebankContextAction::OpenFolder(
+                                                        folder.clone(),
+                                                    ));
+                                                ui.close();
+                                            }
+                                            if ui.button(tr!("common.delete", "Delete")).clicked() {
+                                                voicebank_context_action = Some(
+                                                    VoicebankContextAction::Delete(folder.clone()),
+                                                );
+                                                ui.close();
+                                            }
+                                        });
+                                        ui.add_space(4.);
+                                    }
+                                });
+                        } else if engine::find(&self.new_track_engine_id)
+                            .is_some_and(|item| item.backend == engine::Backend::SynthV)
+                        {
+                            ui.heading(tr!("banks.synthv_voice_fallback", "SynthV voice"));
+                            ui.label(tr!(
+                        "picker.synthv_info",
+                        "Voices are loaded in process. Native families show their runtime status."
+                    ));
+                            let fallback_logo = self.fallback_logo_texture(ui.ctx());
+                            let list_height = (ui.available_height() - 46.).max(96.);
+                            egui::ScrollArea::vertical()
+                                .max_height(list_height)
+                                .auto_shrink([false, false])
+                                .show_rows(ui, 70., self.synthv_banks.len(), |ui, rows| {
+                                    for index in rows {
+                                        let bank = self.synthv_banks[index].clone();
+                                        let selected = self
+                                            .singer_target_track
+                                            .and_then(|i| self.project.tracks.get(i))
+                                            .is_some_and(|track| {
+                                                track.voicebank_path.as_deref()
+                                                    == Some(
+                                                        bank.voice_path.to_string_lossy().as_ref(),
+                                                    )
+                                            });
+                                        let response = egui::Frame::group(ui.style())
+                                            .fill(if selected {
+                                                accent_primary().linear_multiply(0.30)
+                                            } else {
+                                                Color32::from_gray(37)
+                                            })
+                                            .stroke(Stroke::new(
+                                                if selected { 2. } else { 1. },
+                                                if selected {
+                                                    accent_hover()
+                                                } else {
+                                                    Color32::from_gray(75)
+                                                },
+                                            ))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.set_min_height(62.);
+                                                ui.set_max_height(62.);
+                                                ui.horizontal(|ui| {
+                                                    ui.allocate_ui(egui::vec2(68., 62.), |ui| {
+                                                        if let Some(texture) = self
+                                                            .synthv_bank_texture(ui.ctx(), index)
+                                                        {
+                                                            ui.image((
                                                                 texture.id(),
                                                                 egui::vec2(58., 58.),
-                                                            ))
-                                                            .fit_to_exact_size(egui::vec2(
-                                                                58., 58.,
-                                                            )),
+                                                            ));
+                                                        } else if let Some(texture) =
+                                                            fallback_logo.as_ref()
+                                                        {
+                                                            ui.image((
+                                                                texture.id(),
+                                                                egui::vec2(58., 58.),
+                                                            ));
+                                                        } else {
+                                                            ui.allocate_space(egui::vec2(58., 58.));
+                                                        }
+                                                    });
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(&bank.name)
+                                                                .size(17.)
+                                                                .strong(),
                                                         );
-                                                    } else {
-                                                        ui.painter().circle_filled(
-                                                            ui.max_rect().center(),
-                                                            25.,
-                                                            if selected {
-                                                                accent_primary()
-                                                            } else {
-                                                                Color32::from_gray(67)
-                                                            },
-                                                        );
-                                                        ui.painter().text(
-                                                            ui.max_rect().center(),
-                                                            egui::Align2::CENTER_CENTER,
-                                                            bank.info
-                                                                .name
-                                                                .chars()
-                                                                .next()
-                                                                .unwrap_or('?'),
-                                                            egui::FontId::proportional(24.),
-                                                            Color32::WHITE,
-                                                        );
-                                                    }
+                                                        ui.small(tr!(
+                                                            "picker.synthv_voice_model",
+                                                            "SynthV voice model"
+                                                        ));
+                                                    });
                                                 });
-                                                ui.allocate_ui_with_layout(
-                                                    egui::vec2(
-                                                        (ui.available_width() - 72.).max(96.),
-                                                        58.,
-                                                    ),
-                                                    egui::Layout::top_down(Align::Min),
-                                                    |ui| {
-                                                        ui.set_width(ui.available_width());
-                                                        ui.label(
-                                                            egui::RichText::new(
-                                                                bank.info.display_name(),
-                                                            )
-                                                            .size(17.)
-                                                            .strong(),
-                                                        );
-                                                        ui.label(
-                                                            bank.info
-                                                                .voice
-                                                                .as_deref()
-                                                                .map(str::to_owned)
-                                                                .unwrap_or_else(|| {
-                                                                    tr!(
-                                                                        "picker.singer_fallback",
-                                                                        "Singer"
-                                                                    )
-                                                                }),
-                                                        );
-                                                    },
+                                            })
+                                            .response
+                                            .interact(Sense::click());
+                                        if response.clicked() {
+                                            selected_voice_choice =
+                                                picker_voice_choices.get(index).cloned();
+                                        }
+                                        if response.hovered() {
+                                            ui.painter().rect_stroke(
+                                                response.rect,
+                                                4.,
+                                                Stroke::new(1.5, accent_hover()),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        let folder = bank.root.clone();
+                                        response.context_menu(|ui| {
+                                            if ui
+                                                .button(tr!("common.open_folder", "Open folder"))
+                                                .clicked()
+                                            {
+                                                voicebank_context_action =
+                                                    Some(VoicebankContextAction::OpenFolder(
+                                                        folder.clone(),
+                                                    ));
+                                                ui.close();
+                                            }
+                                            if ui.button(tr!("common.delete", "Delete")).clicked() {
+                                                voicebank_context_action = Some(
+                                                    VoicebankContextAction::Delete(folder.clone()),
                                                 );
-                                            });
-                                        })
-                                        .response
-                                        .interact(Sense::click());
-                                    if response.hovered() {
-                                        ui.painter().rect_stroke(
-                                            response.rect,
-                                            4.,
-                                            Stroke::new(1.5, accent_hover()),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
-                                    if response.clicked() {
-                                        selected_voice_choice = picker_voice_choices.get(index).cloned();
-                                    }
-                                    let folder = self.utau_bank_storage_root(&bank.root);
-                                    response.context_menu(|ui| {
-                                        if ui.button(tr!("common.open_folder", "Open folder")).clicked() {
-                                            voicebank_context_action = Some(
-                                                VoicebankContextAction::OpenFolder(folder.clone()),
-                                            );
-                                            ui.close();
-                                        }
-                                        if ui.button(tr!("common.delete", "Delete")).clicked() {
-                                            voicebank_context_action = Some(
-                                                VoicebankContextAction::Delete(folder.clone()),
-                                            );
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.add_space(4.);
-                                }
-                            });
-                    } else if engine::find(&self.new_track_engine_id)
-                        .is_some_and(|item| item.backend == engine::Backend::SynthV)
-                    {
-                        ui.heading(tr!("banks.synthv_voice_fallback", "SynthV voice"));
-                        ui.label(tr!(
-                            "picker.synthv_info",
-                            "Voices are loaded in process. Native families show their runtime status."
-                        ));
-                        let fallback_logo = self.fallback_logo_texture(ui.ctx());
-                        egui::ScrollArea::vertical()
-                            .max_height(230.)
-                            .auto_shrink([false, false])
-                            .show_rows(ui, 70., self.synthv_banks.len(), |ui, rows| {
-                                for index in rows {
-                                    let bank = self.synthv_banks[index].clone();
-                                    let selected = self
-                                        .singer_target_track
-                                        .and_then(|i| self.project.tracks.get(i))
-                                        .is_some_and(|track| {
-                                            track.voicebank_path.as_deref()
-                                                == Some(bank.voice_path.to_string_lossy().as_ref())
+                                                ui.close();
+                                            }
                                         });
-                                    let response = egui::Frame::group(ui.style())
-                                        .fill(if selected {
-                                            accent_primary().linear_multiply(0.30)
-                                        } else {
-                                            Color32::from_gray(37)
-                                        })
-                                        .stroke(Stroke::new(
-                                            if selected { 2. } else { 1. },
-                                            if selected {
-                                                accent_hover()
-                                            } else {
-                                                Color32::from_gray(75)
-                                            },
-                                        ))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.set_min_height(62.);
-                                            ui.set_max_height(62.);
-                                            ui.horizontal(|ui| {
-                                                ui.allocate_ui(egui::vec2(68., 62.), |ui| {
-                                                    if let Some(texture) =
-                                                        self.synthv_bank_texture(ui.ctx(), index)
-                                                    {
-                                                        ui.image((
-                                                            texture.id(),
-                                                            egui::vec2(58., 58.),
-                                                        ));
-                                                    } else if let Some(texture) = fallback_logo.as_ref() {
-                                                        ui.image((
-                                                            texture.id(),
-                                                            egui::vec2(58., 58.),
-                                                        ));
-                                                    } else {
-                                                        ui.allocate_space(egui::vec2(58., 58.));
-                                                    }
-                                                });
-                                                ui.vertical(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(&bank.name)
-                                                            .size(17.)
-                                                            .strong(),
-                                                    );
-                                                    ui.small(tr!("picker.synthv_voice_model", "SynthV voice model"));
-                                                });
-                                            });
-                                        })
-                                        .response
-                                        .interact(Sense::click());
-                                    if response.clicked() {
-                                        selected_voice_choice = picker_voice_choices.get(index).cloned();
                                     }
-                                    if response.hovered() {
-                                        ui.painter().rect_stroke(
-                                            response.rect,
-                                            4.,
-                                            Stroke::new(1.5, accent_hover()),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
-                                    let folder = bank.root.clone();
-                                    response.context_menu(|ui| {
-                                        if ui.button(tr!("common.open_folder", "Open folder")).clicked() {
-                                            voicebank_context_action = Some(
-                                                VoicebankContextAction::OpenFolder(folder.clone()),
-                                            );
-                                            ui.close();
-                                        }
-                                        if ui.button(tr!("common.delete", "Delete")).clicked() {
-                                            voicebank_context_action = Some(
-                                                VoicebankContextAction::Delete(folder.clone()),
-                                            );
-                                            ui.close();
-                                        }
-                                    });
-                                }
-                            });
-                    } else if engine::find(&self.new_track_engine_id)
-                        .is_some_and(|item| item.backend == engine::Backend::V6)
-                    {
-                        ui.heading(tr!("banks.v6_voice_fallback", "VOCALOID6 voice"));
-                        ui.label(tr!(
-                            "picker.v6_info",
-                            "Installed VOCALOID6 voicebanks. Drop a ZIP here to import."
-                        ));
-                        let fallback_logo = self.fallback_logo_texture(ui.ctx());
-                        egui::ScrollArea::vertical()
-                            .max_height(230.)
-                            .auto_shrink([false, false])
-                            .show_rows(ui, 70., self.v6_banks.len(), |ui, rows| {
-                                for index in rows {
-                                    let bank = self.v6_banks[index].clone();
-                                    let selected = self
-                                        .singer_target_track
-                                        .and_then(|i| self.project.tracks.get(i))
-                                        .is_some_and(|track| {
-                                            track.voicebank_path.as_deref()
-                                                == Some(bank.voice_path.to_string_lossy().as_ref())
-                                        });
-                                    let response = egui::Frame::group(ui.style())
-                                        .fill(if selected {
-                                            accent_primary().linear_multiply(0.30)
-                                        } else {
-                                            Color32::from_gray(37)
-                                        })
-                                        .stroke(Stroke::new(
-                                            if selected { 2. } else { 1. },
-                                            if selected {
-                                                accent_hover()
-                                            } else {
-                                                Color32::from_gray(75)
-                                            },
-                                        ))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.set_min_height(62.);
-                                            ui.set_max_height(62.);
-                                            ui.horizontal(|ui| {
-                                                ui.allocate_ui(egui::vec2(68., 62.), |ui| {
-                                                    if let Some(texture) =
-                                                        self.v6_bank_texture(ui.ctx(), index)
-                                                    {
-                                                        ui.image((
-                                                            texture.id(),
-                                                            egui::vec2(58., 58.),
-                                                        ));
-                                                    } else if let Some(texture) = fallback_logo.as_ref() {
-                                                        ui.image((
-                                                            texture.id(),
-                                                            egui::vec2(58., 58.),
-                                                        ));
-                                                    } else {
-                                                        ui.allocate_space(egui::vec2(58., 58.));
-                                                    }
-                                                });
-                                                ui.vertical(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(&bank.name)
-                                                            .size(17.)
-                                                            .strong(),
-                                                    );
-                                                    ui.small(tr!("picker.v6_voicebank", "VOCALOID6 voicebank"));
-                                                });
-                                            });
-                                        })
-                                        .response
-                                        .interact(Sense::click());
-                                    if response.clicked() {
-                                        selected_voice_choice = picker_voice_choices.get(index).cloned();
-                                    }
-                                    if response.hovered() {
-                                        ui.painter().rect_stroke(
-                                            response.rect,
-                                            4.,
-                                            Stroke::new(1.5, accent_hover()),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
-                                    let folder = bank.root.clone();
-                                    response.context_menu(|ui| {
-                                        if ui.button(tr!("common.open_folder", "Open folder")).clicked() {
-                                            voicebank_context_action = Some(
-                                                VoicebankContextAction::OpenFolder(folder.clone()),
-                                            );
-                                            ui.close();
-                                        }
-                                        if ui.button(tr!("common.delete", "Delete")).clicked() {
-                                            voicebank_context_action = Some(
-                                                VoicebankContextAction::Delete(folder.clone()),
-                                            );
-                                            ui.close();
-                                        }
-                                    });
-                                }
-                            });
-                    } else if engine::find(&self.new_track_engine_id)
-                        .is_some_and(|item| item.backend == engine::Backend::V7)
-                    {
-                        ui.heading(tr!("banks.v7_voice_fallback", "VOCALOID7 voice"));
-                        ui.label(tr!(
-                            "picker.v7_info",
-                            "Installed VOCALOID7 voicebanks. Drop a ZIP here to import."
-                        ));
-                        let fallback_logo = self.fallback_logo_texture(ui.ctx());
-                        egui::ScrollArea::vertical()
-                            .max_height(230.)
-                            .auto_shrink([false, false])
-                            .show_rows(ui, 70., self.v7_banks.len(), |ui, rows| {
-                                for index in rows {
-                                    let bank = self.v7_banks[index].clone();
-                                    let selected = self
-                                        .singer_target_track
-                                        .and_then(|i| self.project.tracks.get(i))
-                                        .is_some_and(|track| {
-                                            track.voicebank_path.as_deref()
-                                                == Some(bank.voice_path.to_string_lossy().as_ref())
-                                        });
-                                    let response = egui::Frame::group(ui.style())
-                                        .fill(if selected {
-                                            accent_primary().linear_multiply(0.30)
-                                        } else {
-                                            Color32::from_gray(37)
-                                        })
-                                        .stroke(Stroke::new(
-                                            if selected { 2. } else { 1. },
-                                            if selected {
-                                                accent_hover()
-                                            } else {
-                                                Color32::from_gray(75)
-                                            },
-                                        ))
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.set_min_height(62.);
-                                            ui.set_max_height(62.);
-                                            ui.horizontal(|ui| {
-                                                ui.allocate_ui(egui::vec2(68., 62.), |ui| {
-                                                    if let Some(texture) =
-                                                        self.v7_bank_texture(ui.ctx(), index)
-                                                    {
-                                                        ui.image((
-                                                            texture.id(),
-                                                            egui::vec2(58., 58.),
-                                                        ));
-                                                    } else if let Some(texture) = fallback_logo.as_ref() {
-                                                        ui.image((
-                                                            texture.id(),
-                                                            egui::vec2(58., 58.),
-                                                        ));
-                                                    } else {
-                                                        ui.allocate_space(egui::vec2(58., 58.));
-                                                    }
-                                                });
-                                                ui.vertical(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(&bank.name)
-                                                            .size(17.)
-                                                            .strong(),
-                                                    );
-                                                    ui.small(tr!("picker.v7_voicebank", "VOCALOID7 voicebank"));
-                                                });
-                                            });
-                                        })
-                                        .response
-                                        .interact(Sense::click());
-                                    if response.clicked() {
-                                        selected_voice_choice = picker_voice_choices.get(index).cloned();
-                                    }
-                                    if response.hovered() {
-                                        ui.painter().rect_stroke(
-                                            response.rect,
-                                            4.,
-                                            Stroke::new(1.5, accent_hover()),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
-                                    let folder = bank.root.clone();
-                                    response.context_menu(|ui| {
-                                        if ui.button(tr!("common.open_folder", "Open folder")).clicked() {
-                                            voicebank_context_action = Some(
-                                                VoicebankContextAction::OpenFolder(folder.clone()),
-                                            );
-                                            ui.close();
-                                        }
-                                        if ui.button(tr!("common.delete", "Delete")).clicked() {
-                                            voicebank_context_action = Some(
-                                                VoicebankContextAction::Delete(folder.clone()),
-                                            );
-                                            ui.close();
-                                        }
-                                    });
-                                }
-                            });
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        match engine::find(&self.new_track_engine_id).map(|item| item.backend) {
-                            Some(engine::Backend::Utau) => {
-                                if ui
-                                    .add_sized(
-                                        [190., 38.],
-                                        egui::Button::new(tr!("picker.install_zip", "Install voicebank ZIP…")),
-                                    )
-                                    .clicked()
-                                {
-                                    self.import_voicebank_zip();
-                                }
-                            }
-                            Some(engine::Backend::SynthV) => {
-                                if ui
-                                    .add_sized(
-                                        [190., 38.],
-                                        egui::Button::new(tr!("picker.install_svpk", "Install voicebank SVPK…")),
-                                    )
-                                    .clicked()
-                                {
-                                    self.import_synthv_voice();
-                                }
-                            }
-                            Some(engine::Backend::V6) => {
-                                if ui
-                                    .add_sized(
-                                        [190., 38.],
-                                        egui::Button::new(tr!("picker.install_zip", "Install voicebank ZIP…")),
-                                    )
-                                    .clicked()
-                                {
-                                    self.import_v6_voice();
-                                }
-                            }
-                            Some(engine::Backend::V7) => {
-                                if ui
-                                    .add_sized(
-                                        [190., 38.],
-                                        egui::Button::new(tr!("picker.install_zip", "Install voicebank ZIP…")),
-                                    )
-                                    .clicked()
-                                {
-                                    self.import_v7_voice();
-                                }
-                            }
-                            None => {}
-                        }
-                        if ui
-                            .add_sized(
-                                [190., 38.],
-                                egui::Button::new(tr!("menu.catalog", "Voicebank catalog…")),
-                            )
-                            .clicked()
+                                });
+                        } else if engine::find(&self.new_track_engine_id)
+                            .is_some_and(|item| item.backend == engine::Backend::V6)
                         {
-                            open_catalog_from_picker = true;
+                            ui.heading(tr!("banks.v6_voice_fallback", "VOCALOID6 voice"));
+                            ui.label(tr!(
+                                "picker.v6_info",
+                                "Installed VOCALOID6 voicebanks. Drop a ZIP here to import."
+                            ));
+                            let fallback_logo = self.fallback_logo_texture(ui.ctx());
+                            let list_height = (ui.available_height() - 46.).max(96.);
+                            egui::ScrollArea::vertical()
+                                .max_height(list_height)
+                                .auto_shrink([false, false])
+                                .show_rows(ui, 70., self.v6_banks.len(), |ui, rows| {
+                                    for index in rows {
+                                        let bank = self.v6_banks[index].clone();
+                                        let selected = self
+                                            .singer_target_track
+                                            .and_then(|i| self.project.tracks.get(i))
+                                            .is_some_and(|track| {
+                                                track.voicebank_path.as_deref()
+                                                    == Some(
+                                                        bank.voice_path.to_string_lossy().as_ref(),
+                                                    )
+                                            });
+                                        let response = egui::Frame::group(ui.style())
+                                            .fill(if selected {
+                                                accent_primary().linear_multiply(0.30)
+                                            } else {
+                                                Color32::from_gray(37)
+                                            })
+                                            .stroke(Stroke::new(
+                                                if selected { 2. } else { 1. },
+                                                if selected {
+                                                    accent_hover()
+                                                } else {
+                                                    Color32::from_gray(75)
+                                                },
+                                            ))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.set_min_height(62.);
+                                                ui.set_max_height(62.);
+                                                ui.horizontal(|ui| {
+                                                    ui.allocate_ui(egui::vec2(68., 62.), |ui| {
+                                                        if let Some(texture) =
+                                                            self.v6_bank_texture(ui.ctx(), index)
+                                                        {
+                                                            ui.image((
+                                                                texture.id(),
+                                                                egui::vec2(58., 58.),
+                                                            ));
+                                                        } else if let Some(texture) =
+                                                            fallback_logo.as_ref()
+                                                        {
+                                                            ui.image((
+                                                                texture.id(),
+                                                                egui::vec2(58., 58.),
+                                                            ));
+                                                        } else {
+                                                            ui.allocate_space(egui::vec2(58., 58.));
+                                                        }
+                                                    });
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(&bank.name)
+                                                                .size(17.)
+                                                                .strong(),
+                                                        );
+                                                        ui.small(tr!(
+                                                            "picker.v6_voicebank",
+                                                            "VOCALOID6 voicebank"
+                                                        ));
+                                                    });
+                                                });
+                                            })
+                                            .response
+                                            .interact(Sense::click());
+                                        if response.clicked() {
+                                            selected_voice_choice =
+                                                picker_voice_choices.get(index).cloned();
+                                        }
+                                        if response.hovered() {
+                                            ui.painter().rect_stroke(
+                                                response.rect,
+                                                4.,
+                                                Stroke::new(1.5, accent_hover()),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        let folder = bank.root.clone();
+                                        response.context_menu(|ui| {
+                                            if ui
+                                                .button(tr!("common.open_folder", "Open folder"))
+                                                .clicked()
+                                            {
+                                                voicebank_context_action =
+                                                    Some(VoicebankContextAction::OpenFolder(
+                                                        folder.clone(),
+                                                    ));
+                                                ui.close();
+                                            }
+                                            if ui.button(tr!("common.delete", "Delete")).clicked() {
+                                                voicebank_context_action = Some(
+                                                    VoicebankContextAction::Delete(folder.clone()),
+                                                );
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                });
+                        } else if engine::find(&self.new_track_engine_id)
+                            .is_some_and(|item| item.backend == engine::Backend::V4)
+                        {
+                            ui.heading(tr!("banks.v4_voice_fallback", "VOCALOID4 voice"));
+                            ui.label(tr!(
+                        "picker.v4_info",
+                        "Installed VOCALOID4 voicebanks. Drop a .tar.xz or .zip here to import."
+                    ));
+                            let fallback_logo = self.fallback_logo_texture(ui.ctx());
+                            let list_height = (ui.available_height() - 46.).max(96.);
+                            egui::ScrollArea::vertical()
+                                .max_height(list_height)
+                                .auto_shrink([false, false])
+                                .show_rows(ui, 70., self.v4_banks.len(), |ui, rows| {
+                                    for index in rows {
+                                        let bank = self.v4_banks[index].clone();
+                                        let selected = self
+                                            .singer_target_track
+                                            .and_then(|i| self.project.tracks.get(i))
+                                            .is_some_and(|track| {
+                                                track.voicebank_path.as_deref()
+                                                    == Some(
+                                                        bank.voice_path.to_string_lossy().as_ref(),
+                                                    )
+                                            });
+                                        let response = egui::Frame::group(ui.style())
+                                            .fill(if selected {
+                                                accent_primary().linear_multiply(0.30)
+                                            } else {
+                                                Color32::from_gray(37)
+                                            })
+                                            .stroke(Stroke::new(
+                                                if selected { 2. } else { 1. },
+                                                if selected {
+                                                    accent_hover()
+                                                } else {
+                                                    Color32::from_gray(75)
+                                                },
+                                            ))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.set_min_height(62.);
+                                                ui.set_max_height(62.);
+                                                ui.horizontal(|ui| {
+                                                    ui.allocate_ui(egui::vec2(68., 62.), |ui| {
+                                                        if let Some(texture) =
+                                                            self.v4_bank_texture(ui.ctx(), index)
+                                                        {
+                                                            ui.image((
+                                                                texture.id(),
+                                                                egui::vec2(58., 58.),
+                                                            ));
+                                                        } else if let Some(texture) =
+                                                            fallback_logo.as_ref()
+                                                        {
+                                                            ui.image((
+                                                                texture.id(),
+                                                                egui::vec2(58., 58.),
+                                                            ));
+                                                        } else {
+                                                            ui.allocate_space(egui::vec2(58., 58.));
+                                                        }
+                                                    });
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(&bank.name)
+                                                                .size(17.)
+                                                                .strong(),
+                                                        );
+                                                        ui.small(tr!(
+                                                            "picker.v4_voicebank",
+                                                            "VOCALOID4 voicebank"
+                                                        ));
+                                                    });
+                                                });
+                                            })
+                                            .response
+                                            .interact(Sense::click());
+                                        if response.clicked() {
+                                            selected_voice_choice =
+                                                picker_voice_choices.get(index).cloned();
+                                        }
+                                        if response.hovered() {
+                                            ui.painter().rect_stroke(
+                                                response.rect,
+                                                4.,
+                                                Stroke::new(1.5, accent_hover()),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        let folder = bank.root.clone();
+                                        response.context_menu(|ui| {
+                                            if ui
+                                                .button(tr!("common.open_folder", "Open folder"))
+                                                .clicked()
+                                            {
+                                                voicebank_context_action =
+                                                    Some(VoicebankContextAction::OpenFolder(
+                                                        folder.clone(),
+                                                    ));
+                                                ui.close();
+                                            }
+                                            if ui.button(tr!("common.delete", "Delete")).clicked() {
+                                                voicebank_context_action = Some(
+                                                    VoicebankContextAction::Delete(folder.clone()),
+                                                );
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                });
+                        } else if engine::find(&self.new_track_engine_id)
+                            .is_some_and(|item| item.backend == engine::Backend::V7)
+                        {
+                            ui.heading(tr!("banks.v7_voice_fallback", "VOCALOID7 voice"));
+                            ui.label(tr!(
+                                "picker.v7_info",
+                                "Installed VOCALOID7 voicebanks. Drop a ZIP here to import."
+                            ));
+                            let fallback_logo = self.fallback_logo_texture(ui.ctx());
+                            let list_height = (ui.available_height() - 46.).max(96.);
+                            egui::ScrollArea::vertical()
+                                .max_height(list_height)
+                                .auto_shrink([false, false])
+                                .show_rows(ui, 70., self.v7_banks.len(), |ui, rows| {
+                                    for index in rows {
+                                        let bank = self.v7_banks[index].clone();
+                                        let selected = self
+                                            .singer_target_track
+                                            .and_then(|i| self.project.tracks.get(i))
+                                            .is_some_and(|track| {
+                                                track.voicebank_path.as_deref()
+                                                    == Some(
+                                                        bank.voice_path.to_string_lossy().as_ref(),
+                                                    )
+                                            });
+                                        let response = egui::Frame::group(ui.style())
+                                            .fill(if selected {
+                                                accent_primary().linear_multiply(0.30)
+                                            } else {
+                                                Color32::from_gray(37)
+                                            })
+                                            .stroke(Stroke::new(
+                                                if selected { 2. } else { 1. },
+                                                if selected {
+                                                    accent_hover()
+                                                } else {
+                                                    Color32::from_gray(75)
+                                                },
+                                            ))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.set_min_height(62.);
+                                                ui.set_max_height(62.);
+                                                ui.horizontal(|ui| {
+                                                    ui.allocate_ui(egui::vec2(68., 62.), |ui| {
+                                                        if let Some(texture) =
+                                                            self.v7_bank_texture(ui.ctx(), index)
+                                                        {
+                                                            ui.image((
+                                                                texture.id(),
+                                                                egui::vec2(58., 58.),
+                                                            ));
+                                                        } else if let Some(texture) =
+                                                            fallback_logo.as_ref()
+                                                        {
+                                                            ui.image((
+                                                                texture.id(),
+                                                                egui::vec2(58., 58.),
+                                                            ));
+                                                        } else {
+                                                            ui.allocate_space(egui::vec2(58., 58.));
+                                                        }
+                                                    });
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(&bank.name)
+                                                                .size(17.)
+                                                                .strong(),
+                                                        );
+                                                        ui.small(tr!(
+                                                            "picker.v7_voicebank",
+                                                            "VOCALOID7 voicebank"
+                                                        ));
+                                                    });
+                                                });
+                                            })
+                                            .response
+                                            .interact(Sense::click());
+                                        if response.clicked() {
+                                            selected_voice_choice =
+                                                picker_voice_choices.get(index).cloned();
+                                        }
+                                        if response.hovered() {
+                                            ui.painter().rect_stroke(
+                                                response.rect,
+                                                4.,
+                                                Stroke::new(1.5, accent_hover()),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        let folder = bank.root.clone();
+                                        response.context_menu(|ui| {
+                                            if ui
+                                                .button(tr!("common.open_folder", "Open folder"))
+                                                .clicked()
+                                            {
+                                                voicebank_context_action =
+                                                    Some(VoicebankContextAction::OpenFolder(
+                                                        folder.clone(),
+                                                    ));
+                                                ui.close();
+                                            }
+                                            if ui.button(tr!("common.delete", "Delete")).clicked() {
+                                                voicebank_context_action = Some(
+                                                    VoicebankContextAction::Delete(folder.clone()),
+                                                );
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                });
                         }
+                        let button_row_height = 38.;
+                        let spacer = (ui.available_height() - button_row_height).max(0.);
+                        if spacer > 0. {
+                            ui.add_space(spacer);
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            match engine::find(&self.new_track_engine_id).map(|item| item.backend) {
+                                Some(engine::Backend::Utau) => {
+                                    if ui
+                                        .add_sized(
+                                            [190., 38.],
+                                            egui::Button::new(tr!(
+                                                "picker.install_zip",
+                                                "Install voicebank ZIP…"
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.import_voicebank_zip();
+                                    }
+                                }
+                                Some(engine::Backend::SynthV) => {
+                                    if ui
+                                        .add_sized(
+                                            [190., 38.],
+                                            egui::Button::new(tr!(
+                                                "picker.install_svpk",
+                                                "Install voicebank SVPK…"
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.import_synthv_voice();
+                                    }
+                                }
+                                Some(engine::Backend::V4) => {
+                                    if ui
+                                        .add_sized(
+                                            [190., 38.],
+                                            egui::Button::new(tr!(
+                                                "picker.install_zip",
+                                                "Install voicebank ZIP…"
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.import_v4_voice();
+                                    }
+                                }
+                                Some(engine::Backend::V6) => {
+                                    if ui
+                                        .add_sized(
+                                            [190., 38.],
+                                            egui::Button::new(tr!(
+                                                "picker.install_zip",
+                                                "Install voicebank ZIP…"
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.import_v6_voice();
+                                    }
+                                }
+                                Some(engine::Backend::V7) => {
+                                    if ui
+                                        .add_sized(
+                                            [190., 38.],
+                                            egui::Button::new(tr!(
+                                                "picker.install_zip",
+                                                "Install voicebank ZIP…"
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.import_v7_voice();
+                                    }
+                                }
+                                None => {}
+                            }
+                            if ui
+                                .add_sized(
+                                    [190., 38.],
+                                    egui::Button::new(tr!("menu.catalog", "Voicebank catalog…")),
+                                )
+                                .clicked()
+                            {
+                                open_catalog_from_picker = true;
+                            }
+                        });
                     });
-                });
             if let Some(response) = singer_window {
                 singer_picker_rect = Some(response.response.rect);
             }
@@ -1538,6 +1778,8 @@ impl eframe::App for FreeloidApp {
                         self.preload_voicebank_portrait(&ctx, index);
                     } else if voice.engine_id == model::SYNTHV_ENGINE_ID {
                         self.preload_synthv_portrait(&ctx, &voice.voice_path);
+                    } else if voice.engine_id == model::V4_ENGINE_ID {
+                        self.preload_v4_portrait(&ctx, &voice.voice_path);
                     } else if voice.engine_id == model::V6_ENGINE_ID {
                         self.preload_v6_portrait(&ctx, &voice.voice_path);
                     } else if voice.engine_id == model::V7_ENGINE_ID {
@@ -1663,78 +1905,89 @@ impl eframe::App for FreeloidApp {
                 self.export_format(extension);
             }
         }
+        if self.v4_import.is_some() {
+            let label = match self.v4_import_bytes {
+                Some((completed, total)) if total > 0 => {
+                    let percent =
+                        ((completed.min(total) as f64 / total as f64) * 100.0).round() as u32;
+                    if completed >= total {
+                        tr!("install.v4_finalizing", "Finalizing VOCALOID4 voice…")
+                    } else if let Some(eta) = self.v4_import_eta {
+                        tr!(
+                            "install.v4_progress",
+                            "Unpacked {done} / {total} · {percent}% · ~{eta} left",
+                            done = format_data_size(completed),
+                            total = format_data_size(total),
+                            percent = percent,
+                            eta = format_eta(eta)
+                        )
+                    } else {
+                        tr!(
+                            "install.v4_progress_wait",
+                            "Unpacked {done} / {total} · {percent}% · estimating time…",
+                            done = format_data_size(completed),
+                            total = format_data_size(total),
+                            percent = percent
+                        )
+                    }
+                }
+                _ => tr!(
+                    "install.v4_body",
+                    "Installing and validating VOCALOID4 voice…"
+                ),
+            };
+            let _ = show_install_progress_window(
+                &ctx,
+                "v4_voice_install_progress",
+                tr!("install.v4_title", "Installing VOCALOID4 voice"),
+                label,
+                self.v4_import_progress,
+            );
+        }
         if self.v6_import.is_some() {
-            egui::Window::new(tr!("install.v6_title", "Installing VOCALOID6 voice"))
-                .id(egui::Id::unique("v6_voice_install_progress"))
-                .title_bar(false)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(&ctx, |ui| {
-                    ui.set_min_width(340.);
-                    ui.label(tr!(
-                        "install.v6_body",
-                        "Installing and validating VOCALOID6 voice…"
-                    ));
-                    ui.add(
-                        egui::ProgressBar::new(self.v6_import_progress)
-                            .desired_width(ui.available_width()),
-                    );
-                });
+            let _ = show_install_progress_window(
+                &ctx,
+                "v6_voice_install_progress",
+                tr!("install.v6_title", "Installing VOCALOID6 voice"),
+                tr!(
+                    "install.v6_body",
+                    "Installing and validating VOCALOID6 voice…"
+                ),
+                self.v6_import_progress,
+            );
         }
         if self.v7_import.is_some() {
-            egui::Window::new(tr!("install.v7_title", "Installing VOCALOID7 voice"))
-                .id(egui::Id::unique("v7_voice_install_progress"))
-                .title_bar(false)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(&ctx, |ui| {
-                    ui.set_min_width(340.);
-                    ui.label(tr!(
-                        "install.v7_body",
-                        "Installing and validating VOCALOID7 voice…"
-                    ));
-                    ui.add(
-                        egui::ProgressBar::new(self.v7_import_progress)
-                            .desired_width(ui.available_width()),
-                    );
-                });
+            let _ = show_install_progress_window(
+                &ctx,
+                "v7_voice_install_progress",
+                tr!("install.v7_title", "Installing VOCALOID7 voice"),
+                tr!(
+                    "install.v7_body",
+                    "Installing and validating VOCALOID7 voice…"
+                ),
+                self.v7_import_progress,
+            );
         }
         if self.synthv_import.is_some() {
-            egui::Window::new(tr!("install.synthv_title", "Installing SynthV voice"))
-                .id(egui::Id::unique("synthv_voice_install_progress"))
-                .title_bar(false)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(&ctx, |ui| {
-                    ui.set_min_width(340.);
-                    ui.label(tr!(
-                        "install.synthv_body",
-                        "Installing and validating SynthV voice…"
-                    ));
-                    ui.add(
-                        egui::ProgressBar::new(self.synthv_import_progress)
-                            .desired_width(ui.available_width()),
-                    );
-                });
+            let _ = show_install_progress_window(
+                &ctx,
+                "synthv_voice_install_progress",
+                tr!("install.synthv_title", "Installing SynthV voice"),
+                tr!(
+                    "install.synthv_body",
+                    "Installing and validating SynthV voice…"
+                ),
+                self.synthv_import_progress,
+            );
         }
         if self.voicebank_import.is_some() {
-            egui::Window::new(tr!("install.utau_title", "Installing voicebank"))
-                .id(egui::Id::unique("utau_voice_install_progress"))
-                .title_bar(false)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(&ctx, |ui| {
-                    ui.set_min_width(340.);
-                    ui.label(&self.voicebank_import_progress.1);
-                    ui.add(
-                        egui::ProgressBar::new(self.voicebank_import_progress.0)
-                            .desired_width(ui.available_width()),
-                    );
-                });
+            let _ = show_install_progress_window(
+                &ctx,
+                "utau_voice_install_progress",
+                tr!("install.utau_title", "Installing voicebank"),
+                self.voicebank_import_progress.1.clone(),
+                self.voicebank_import_progress.0,
+            );
         }
         let has_dragged_files = ctx.input(|input| !input.raw.hovered_files.is_empty());
         if has_dragged_files {
@@ -1791,10 +2044,16 @@ impl eframe::App for FreeloidApp {
                     });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button(tr!("import.create_tracks", "Create new tracks")).clicked() {
+                        if ui
+                            .button(tr!("import.create_tracks", "Create new tracks"))
+                            .clicked()
+                        {
                             add_tracks = true;
                         }
-                        if ui.button(tr!("import.open_new", "Open as new project")).clicked() {
+                        if ui
+                            .button(tr!("import.open_new", "Open as new project"))
+                            .clicked()
+                        {
                             open_new = true;
                         }
                         if ui.button(tr!("common.cancel", "Cancel")).clicked() {
@@ -1931,6 +2190,7 @@ impl eframe::App for FreeloidApp {
         let catalog_logos = voice_catalog::CatalogLogos {
             utau: self.engine_texture(&ctx),
             synthv: self.synthv_texture(&ctx),
+            v4: self.vocaloid4_texture(&ctx),
             v6: self.vocaloid6_texture(&ctx),
             v7: self.vocaloid7_texture(&ctx),
             fallback: self.fallback_logo_texture(&ctx),
@@ -1939,6 +2199,9 @@ impl eframe::App for FreeloidApp {
             .set_singer_picker_open(self.show_singer_picker);
         self.voice_catalog
             .show_window(&ctx, &mut self.status, &catalog_logos);
+        if let Some(selection) = self.voice_catalog.take_selection_request() {
+            self.select_catalog_voice(selection);
+        }
         {
             static FIRST_FRAME_TRACED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
@@ -2025,8 +2288,7 @@ impl FreeloidApp {
         let arrangement_blocked = self.arrangement_follow_blocked(arrangement_span, 0.9);
         let piano_width = self.piano_viewport_width().max(1.);
         let piano_span = piano_width.max(1.) / self.piano_tick_width;
-        if self.playhead < self.piano_scroll
-            || self.playhead > self.piano_scroll + piano_span * 0.9
+        if self.playhead < self.piano_scroll || self.playhead > self.piano_scroll + piano_span * 0.9
         {
             self.piano_scroll = (self.playhead - piano_span * 0.1).max(0.);
         }
@@ -2121,6 +2383,7 @@ impl FreeloidApp {
                             );
                             ui.label(tr!("arrangement.pan", "Pan"));
                             ui.add(egui::Slider::new(&mut track.pan, -1.0..=1.0).show_value(true));
+                            let synthv_part = track.engine_id == crate::model::SYNTHV_ENGINE_ID;
                             if self.selected_audio.is_none()
                                 && let Some(part) = track.voice_parts.get_mut(self.selected_part)
                             {
@@ -2165,6 +2428,163 @@ impl FreeloidApp {
                                                 .range(minimum_length..=i32::MAX)
                                                 .suffix(tr!("unit.ticks", " ticks")),
                                         );
+                                    });
+                                }
+                                if synthv_part {
+                                    ui.collapsing("SynthV part controls", |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label("Pitch offset");
+                                            ui.add(
+                                                egui::DragValue::new(
+                                                    &mut part.engine_settings.synthv_pitch_offset,
+                                                )
+                                                .range(-48..=48)
+                                                .suffix(" st"),
+                                            );
+                                        });
+                                        ui.label("Vibrato envelope");
+                                        let mut remove_envelope = None;
+                                        for (index, (tick, value)) in part
+                                            .engine_settings
+                                            .synthv_vibrato_envelope
+                                            .iter_mut()
+                                            .enumerate()
+                                        {
+                                            ui.horizontal(|ui| {
+                                                ui.add(
+                                                    egui::DragValue::new(tick)
+                                                        .suffix(tr!("unit.ticks", " ticks")),
+                                                );
+                                                ui.add(egui::Slider::new(value, 0.0..=2.0));
+                                                if ui.small_button("×").clicked() {
+                                                    remove_envelope = Some(index);
+                                                }
+                                            });
+                                        }
+                                        if let Some(index) = remove_envelope {
+                                            part.engine_settings
+                                                .synthv_vibrato_envelope
+                                                .remove(index);
+                                        }
+                                        if ui.button("Add vibrato point").clicked() {
+                                            let tick = part
+                                                .engine_settings
+                                                .synthv_vibrato_envelope
+                                                .last()
+                                                .map_or(part.position, |(tick, _)| {
+                                                    tick.saturating_add(5)
+                                                });
+                                            part.engine_settings
+                                                .synthv_vibrato_envelope
+                                                .push((tick, 1.0));
+                                        }
+                                        ui.separator();
+                                        ui.label("Pitch controls");
+                                        let mut remove_control = None;
+                                        let mut remove_point = None;
+                                        let mut add_point = None;
+                                        for (control_index, control) in part
+                                            .engine_settings
+                                            .synthv_pitch_controls
+                                            .iter_mut()
+                                            .enumerate()
+                                        {
+                                            match control {
+                                                crate::model::SynthVPitchControl::Point {
+                                                    position,
+                                                    pitch,
+                                                } => {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label("Point");
+                                                        ui.add(egui::DragValue::new(position));
+                                                        ui.add(
+                                                            egui::DragValue::new(pitch)
+                                                                .speed(0.01),
+                                                        );
+                                                        if ui.small_button("×").clicked() {
+                                                            remove_control = Some(control_index);
+                                                        }
+                                                    });
+                                                }
+                                                crate::model::SynthVPitchControl::Curve {
+                                                    position,
+                                                    pitch,
+                                                    points,
+                                                } => {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label("Curve");
+                                                        ui.add(egui::DragValue::new(position));
+                                                        ui.add(
+                                                            egui::DragValue::new(pitch)
+                                                                .speed(0.01),
+                                                        );
+                                                        if ui.small_button("+").clicked() {
+                                                            add_point = Some(control_index);
+                                                        }
+                                                        if ui.small_button("×").clicked() {
+                                                            remove_control = Some(control_index);
+                                                        }
+                                                    });
+                                                    for (point_index, (tick, value)) in
+                                                        points.iter_mut().enumerate()
+                                                    {
+                                                        ui.horizontal(|ui| {
+                                                            ui.add(egui::DragValue::new(tick));
+                                                            ui.add(
+                                                                egui::DragValue::new(value)
+                                                                    .speed(0.01),
+                                                            );
+                                                            if ui.small_button("×").clicked() {
+                                                                remove_point =
+                                                                    Some((control_index, point_index));
+                                                            }
+                                                        });
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if let Some(index) = remove_control {
+                                            part.engine_settings
+                                                .synthv_pitch_controls
+                                                .remove(index);
+                                        } else if let Some((index, point)) = remove_point
+                                            && let Some(crate::model::SynthVPitchControl::Curve {
+                                                points,
+                                                ..
+                                            }) = part.engine_settings.synthv_pitch_controls.get_mut(index)
+                                            && point < points.len()
+                                        {
+                                            points.remove(point);
+                                        } else if let Some(index) = add_point
+                                            && let Some(crate::model::SynthVPitchControl::Curve {
+                                                points,
+                                                ..
+                                            }) = part.engine_settings.synthv_pitch_controls.get_mut(index)
+                                        {
+                                            let tick = points
+                                                .last()
+                                                .map_or(0, |(tick, _)| tick.saturating_add(5));
+                                            points.push((tick, 0.0));
+                                        }
+                                        ui.horizontal(|ui| {
+                                            if ui.button("Add point").clicked() {
+                                                part.engine_settings
+                                                    .synthv_pitch_controls
+                                                    .push(crate::model::SynthVPitchControl::Point {
+                                                        position: part.position,
+                                                        pitch: 60.0,
+                                                    });
+                                            }
+                                            if ui.button("Add curve").clicked() {
+                                                part.engine_settings
+                                                    .synthv_pitch_controls
+                                                    .push(crate::model::SynthVPitchControl::Curve {
+                                                        position: part.position,
+                                                        pitch: 60.0,
+                                                        points: vec![(0, 0.0), (5, 0.0)],
+                                                    });
+                                            }
+                                        });
                                     });
                                 }
                             }
@@ -2897,6 +3317,223 @@ impl FreeloidApp {
                                             .suffix(tr!("unit.cents", " cents")),
                                     );
                                 });
+                                if track.engine_id == crate::model::SYNTHV_ENGINE_ID {
+                                    ui.collapsing("SynthV note controls", |ui| {
+                                        ui.horizontal(|ui| {
+                                            let mut enabled = note
+                                                .engine_settings
+                                                .synthv_pitch_seed
+                                                .is_some();
+                                            if ui.checkbox(&mut enabled, "Pitch seed").changed() {
+                                                note.engine_settings.synthv_pitch_seed =
+                                                    enabled.then_some(0);
+                                            }
+                                            if let Some(seed) =
+                                                note.engine_settings.synthv_pitch_seed.as_mut()
+                                            {
+                                                ui.add(egui::DragValue::new(seed));
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label("Expression X");
+                                            ui.add(egui::Slider::new(
+                                                &mut note.engine_settings.synthv_expression_x,
+                                                -1.0..=1.0,
+                                            ));
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label("Expression Y");
+                                            ui.add(egui::Slider::new(
+                                                &mut note.engine_settings.synthv_expression_y,
+                                                -1.0..=1.0,
+                                            ));
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label("Vibrato modulation");
+                                            ui.add(egui::Slider::new(
+                                                &mut note
+                                                    .engine_settings
+                                                    .synthv_vibrato_modulation,
+                                                0.0..=2.0,
+                                            ));
+                                        });
+                                        ui.horizontal(|ui| {
+                                            let mut enabled =
+                                                note.engine_settings.synthv_rap_tone.is_some();
+                                            if ui.checkbox(&mut enabled, "Rap tone").changed() {
+                                                note.engine_settings.synthv_rap_tone =
+                                                    enabled.then_some(0.0);
+                                            }
+                                            if let Some(value) =
+                                                note.engine_settings.synthv_rap_tone.as_mut()
+                                            {
+                                                ui.add(egui::Slider::new(value, -5.0..=1.0));
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            let mut enabled = note
+                                                .engine_settings
+                                                .synthv_rap_intonation
+                                                .is_some();
+                                            if ui
+                                                .checkbox(&mut enabled, "Rap intonation")
+                                                .changed()
+                                            {
+                                                note.engine_settings.synthv_rap_intonation =
+                                                    enabled.then_some(0.0);
+                                            }
+                                            if let Some(value) = note
+                                                .engine_settings
+                                                .synthv_rap_intonation
+                                                .as_mut()
+                                            {
+                                                ui.add(egui::Slider::new(value, -0.5..=0.5));
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label("Language override");
+                                            let mut selected = note
+                                                .engine_settings
+                                                .synthv_language_override
+                                                .clone();
+                                            let selected_text = selected
+                                                .as_deref()
+                                                .map(|language| {
+                                                    localized_engine_choice_label(
+                                                        freeloid_engine_synthv::language_label(
+                                                            language,
+                                                        ),
+                                                    )
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    tr!("engine_setting.auto", "Auto")
+                                                });
+                                            egui::ComboBox::from_id_salt((
+                                                "synthv_note_language",
+                                                note.id,
+                                            ))
+                                            .selected_text(selected_text)
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut selected,
+                                                    None,
+                                                    tr!("engine_setting.auto", "Auto"),
+                                                );
+                                                let mut seen = Vec::new();
+                                                for language in language_choices {
+                                                    let Some(canonical) =
+                                                        freeloid_engine_synthv::canonical_language_id(
+                                                            language,
+                                                        )
+                                                    else {
+                                                        continue;
+                                                    };
+                                                    if seen.contains(&canonical) {
+                                                        continue;
+                                                    }
+                                                    seen.push(canonical);
+                                                    let label = localized_engine_choice_label(
+                                                        freeloid_engine_synthv::language_label(
+                                                            canonical,
+                                                        ),
+                                                    );
+                                                    ui.selectable_value(
+                                                        &mut selected,
+                                                        Some(canonical.to_owned()),
+                                                        label,
+                                                    );
+                                                }
+                                            });
+                                            note.engine_settings.synthv_language_override =
+                                                selected;
+                                        });
+                                        let mut phoneset = note
+                                            .engine_settings
+                                            .synthv_phoneset_override
+                                            .clone()
+                                            .unwrap_or_default();
+                                        ui.horizontal(|ui| {
+                                            ui.label("Phoneset override");
+                                            if ui.text_edit_singleline(&mut phoneset).changed() {
+                                                note.engine_settings.synthv_phoneset_override =
+                                                    (!phoneset.trim().is_empty())
+                                                        .then_some(phoneset.trim().to_owned());
+                                            }
+                                        });
+                                        let mut phones =
+                                            note.phoneme.clone().unwrap_or_default();
+                                        ui.horizontal(|ui| {
+                                            ui.label("Phonemes");
+                                            if ui.text_edit_singleline(&mut phones).changed() {
+                                                note.phoneme = (!phones.trim().is_empty())
+                                                    .then_some(phones.trim().to_owned());
+                                            }
+                                        });
+                                        ui.collapsing("Phoneme overrides", |ui| {
+                                            let mut indices: Vec<usize> = note
+                                                .phoneme_overrides
+                                                .keys()
+                                                .copied()
+                                                .collect();
+                                            indices.sort_unstable();
+                                            let mut remove = None;
+                                            for index in indices {
+                                                let Some(override_) =
+                                                    note.phoneme_overrides.get_mut(&index)
+                                                else {
+                                                    continue;
+                                                };
+                                                ui.horizontal(|ui| {
+                                                    ui.label(format!("Phone {index}"));
+                                                    let mut phoneme = override_
+                                                        .phoneme
+                                                        .clone()
+                                                        .unwrap_or_default();
+                                                    if ui
+                                                        .text_edit_singleline(&mut phoneme)
+                                                        .changed()
+                                                    {
+                                                        override_.phoneme =
+                                                            (!phoneme.trim().is_empty())
+                                                                .then_some(phoneme);
+                                                    }
+                                                    let mut has_offset =
+                                                        override_.offset.is_some();
+                                                    if ui
+                                                        .checkbox(&mut has_offset, "Offset")
+                                                        .changed()
+                                                    {
+                                                        override_.offset =
+                                                            has_offset.then_some(0);
+                                                    }
+                                                    if let Some(offset) =
+                                                        override_.offset.as_mut()
+                                                    {
+                                                        ui.add(
+                                                            egui::DragValue::new(offset)
+                                                                .suffix(" ticks"),
+                                                        );
+                                                    }
+                                                    if ui.small_button("×").clicked() {
+                                                        remove = Some(index);
+                                                    }
+                                                });
+                                            }
+                                            if let Some(index) = remove {
+                                                note.phoneme_overrides.remove(&index);
+                                            }
+                                            if ui.button("Add phoneme override").clicked() {
+                                                let index = note
+                                                    .phoneme_overrides
+                                                    .keys()
+                                                    .next_back()
+                                                    .map_or(0, |index| index + 1);
+                                                note.phoneme_overrides
+                                                    .insert(index, Default::default());
+                                            }
+                                        });
+                                    });
+                                }
                             } else {
                                 ui.label(tr!(
                                     "inspector.select_note_hint",

@@ -630,6 +630,10 @@ pub(crate) fn parse_ustx_at(text: &str, base: Option<&std::path::Path>) -> Resul
                     result.engine_id = crate::model::SYNTHV_ENGINE_ID.to_owned();
                     result.engine_selected = true;
                 }
+                if result.phonemizer == "v4-lyrics" {
+                    result.engine_id = crate::model::V4_ENGINE_ID.to_owned();
+                    result.engine_selected = true;
+                }
                 if result.phonemizer == "v6-lyrics" {
                     result.engine_id = crate::model::V6_ENGINE_ID.to_owned();
                     result.engine_selected = true;

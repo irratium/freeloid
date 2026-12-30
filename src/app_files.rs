@@ -9,7 +9,10 @@ impl FreeloidApp {
             .collect::<Vec<_>>();
         if let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                tr!("dialog.supported_project_formats", "Supported project formats"),
+                tr!(
+                    "dialog.supported_project_formats",
+                    "Supported project formats"
+                ),
                 &project_extensions,
             )
             .add_filter(
@@ -66,6 +69,7 @@ impl FreeloidApp {
             || self.file_load.is_some()
             || self.voicebank_import.is_some()
             || self.synthv_import.is_some()
+            || self.v4_import.is_some()
             || self.v6_import.is_some()
             || self.v7_import.is_some()
         {
@@ -84,6 +88,7 @@ impl FreeloidApp {
                 || self.file_load.is_some()
                 || self.voicebank_import.is_some()
                 || self.synthv_import.is_some()
+                || self.v4_import.is_some()
                 || self.v6_import.is_some()
                 || self.v7_import.is_some()
             {
@@ -100,11 +105,27 @@ impl FreeloidApp {
             .is_some_and(|extension| extension.eq_ignore_ascii_case("svpk"))
         {
             self.install_synthv_voice(path);
+        } else if path.file_name().is_some_and(|name| {
+            name.to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".tar.xz")
+        }) {
+            if freeloid_engine_v4::archive_is_v4(&path) {
+                self.install_v4_voice(path);
+            } else {
+                self.status = tr!(
+                    "banks.v4_import_failed",
+                    "Could not import VOCALOID4 voice: {error}",
+                    error = "unsupported .tar.xz archive"
+                );
+            }
         } else if path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
         {
-            if freeloid_engine_v6::archive_is_v6(&path) {
+            if freeloid_engine_v4::archive_is_v4(&path) {
+                self.install_v4_voice(path);
+            } else if freeloid_engine_v6::archive_is_v6(&path) {
                 self.install_v6_voice(path);
             } else if freeloid_engine_v7::archive_is_v7(&path) {
                 self.install_v7_voice(path);
@@ -174,7 +195,10 @@ impl FreeloidApp {
         let path = self.file_path.clone().or_else(|| {
             rfd::FileDialog::new()
                 .set_file_name(tr!("dialog.untitled_project", "Untitled.loid"))
-                .add_filter(tr!("dialog.freeloid_project", "Freeloid project"), &["loid"])
+                .add_filter(
+                    tr!("dialog.freeloid_project", "Freeloid project"),
+                    &["loid"],
+                )
                 .save_file()
         });
         if let Some(mut path) = path {
@@ -187,9 +211,7 @@ impl FreeloidApp {
                     self.window_file_name = path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| {
-                            tr!("app.default_document_name", "New Project.loid")
-                        });
+                        .unwrap_or_else(|| tr!("app.default_document_name", "New Project.loid"));
                     self.status = tr!("files.project_saved", "Project saved");
                 }
                 Err(error) => {
@@ -287,7 +309,10 @@ impl FreeloidApp {
             .filter_map(|(index, selected)| selected.then_some(index))
             .collect::<HashSet<_>>();
         if selected_tracks.is_empty() {
-            self.status = tr!("bounce.select_track_first", "Select at least one track to bounce");
+            self.status = tr!(
+                "bounce.select_track_first",
+                "Select at least one track to bounce"
+            );
             return;
         }
         let mut project = self.project.clone();
@@ -370,11 +395,7 @@ impl FreeloidApp {
                     .show(ui, |ui| {
                         for (index, track) in self.project.tracks.iter().enumerate() {
                             let name = if track.name.trim().is_empty() {
-                                tr!(
-                                    "common.track_number",
-                                    "Track {number}",
-                                    number = index + 1
-                                )
+                                tr!("common.track_number", "Track {number}", number = index + 1)
                             } else {
                                 track.name.clone()
                             };
@@ -440,12 +461,11 @@ impl FreeloidApp {
             self.window_file_name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| {
-                            tr!("app.default_document_name", "New Project.loid")
-                        });
+                .unwrap_or_else(|| tr!("app.default_document_name", "New Project.loid"));
             self.reset_document();
             self.refresh_voicebanks();
             self.scan_synthv_banks();
+            self.scan_v4_banks();
             self.scan_v6_banks();
             self.scan_v7_banks();
             self.selected_track = 0;
@@ -490,6 +510,9 @@ impl FreeloidApp {
         }
         if self.synthv_banks_scanned {
             self.resolve_project_synthv();
+        }
+        if self.v4_banks_scanned {
+            self.resolve_project_v4();
         }
         if self.v6_banks_scanned {
             self.resolve_project_v6();

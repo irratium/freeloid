@@ -18,11 +18,7 @@ impl FreeloidApp {
                 .synthv_language
                 .as_deref()
                 .unwrap_or(""),
-            track
-                .engine_settings
-                .v6_language
-                .as_deref()
-                .unwrap_or(""),
+            track.engine_settings.v6_language.as_deref().unwrap_or(""),
             track.engine_settings.v6_speaker.as_deref().unwrap_or(""),
             track.engine_settings.v7_language.as_deref().unwrap_or(""),
             track.engine_settings.v7_speaker.as_deref().unwrap_or(""),

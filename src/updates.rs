@@ -73,12 +73,13 @@ fn parse_latest_response_with_transport(
     current: u32,
     local_transport: bool,
 ) -> Result<Option<UpdateInfo>, String> {
-    let payload: LatestResponse =
-        serde_json::from_str(body).map_err(|error| tr!(
+    let payload: LatestResponse = serde_json::from_str(body).map_err(|error| {
+        tr!(
             "update.invalid_response",
             "invalid update response: {error}",
             error = error
-        ))?;
+        )
+    })?;
     let download_url = payload.download_url.trim().to_owned();
     if download_url.is_empty() {
         return Err(tr!(
@@ -133,11 +134,13 @@ fn check_for_update_at(
             Duration::from_secs(5)
         })
         .build()
-        .map_err(|error| tr!(
-            "common.http_client_failed",
-            "could not create HTTP client: {error}",
-            error = error
-        ))?;
+        .map_err(|error| {
+            tr!(
+                "common.http_client_failed",
+                "could not create HTTP client: {error}",
+                error = error
+            )
+        })?;
     let response = client
         .get(url)
         .query(&[
@@ -149,11 +152,13 @@ fn check_for_update_at(
         .header("Accept-Encoding", "identity")
         .header("User-Agent", format!("Freeloid/{}", app_version()))
         .send()
-        .map_err(|error| tr!(
-            "common.network_error",
-            "network error: {error}",
-            error = error
-        ))?;
+        .map_err(|error| {
+            tr!(
+                "common.network_error",
+                "network error: {error}",
+                error = error
+            )
+        })?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -164,13 +169,13 @@ fn check_for_update_at(
             status = response.status()
         ));
     }
-    let body = response
-        .text()
-        .map_err(|error| tr!(
+    let body = response.text().map_err(|error| {
+        tr!(
             "common.read_response_failed",
             "could not read response: {error}",
             error = error
-        ))?;
+        )
+    })?;
     parse_latest_response_with_transport(&body, current, local_transport)
 }
 
@@ -261,11 +266,13 @@ fn open_download_stream(info: &UpdateInfo) -> Result<reqwest::blocking::Response
         .timeout(Duration::from_secs(600))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| tr!(
-            "common.http_client_failed",
-            "could not create HTTP client: {error}",
-            error = error
-        ))?;
+        .map_err(|error| {
+            tr!(
+                "common.http_client_failed",
+                "could not create HTTP client: {error}",
+                error = error
+            )
+        })?;
     let mut current_url = if info.local_transport {
         map_local_transport_url(&info.download_url)
     } else {
@@ -280,13 +287,13 @@ fn open_download_stream(info: &UpdateInfo) -> Result<reqwest::blocking::Response
         if info.local_transport && current_url.starts_with("http://127.0.0.1:60403/") {
             request = request.header("Host", "git.freeloid.com");
         }
-        let response = request
-            .send()
-            .map_err(|error| tr!(
-                    "common.download_failed",
-                    "download failed: {error}",
-                    error = error
-                ))?;
+        let response = request.send().map_err(|error| {
+            tr!(
+                "common.download_failed",
+                "download failed: {error}",
+                error = error
+            )
+        })?;
         let status = response.status();
         if status.is_redirection() {
             let location = response
@@ -294,24 +301,27 @@ fn open_download_stream(info: &UpdateInfo) -> Result<reqwest::blocking::Response
                 .get(reqwest::header::LOCATION)
                 .and_then(|value| value.to_str().ok())
                 .ok_or_else(|| {
+                    tr!(
+                        "update.redirect_no_location",
+                        "download redirect had no Location header"
+                    )
+                })?;
+            let base = reqwest::Url::parse(&current_url).map_err(|error| {
                 tr!(
-                    "update.redirect_no_location",
-                    "download redirect had no Location header"
-                )
-            })?;
-            let base = reqwest::Url::parse(&current_url)
-                .map_err(|error| tr!(
                     "update.invalid_download_url",
                     "invalid download URL: {error}",
                     error = error
-                ))?;
+                )
+            })?;
             let next = base
                 .join(location)
-                .map_err(|error| tr!(
-                    "update.invalid_redirect_url",
-                    "invalid redirect URL: {error}",
-                    error = error
-                ))?
+                .map_err(|error| {
+                    tr!(
+                        "update.invalid_redirect_url",
+                        "invalid redirect URL: {error}",
+                        error = error
+                    )
+                })?
                 .to_string();
             let mapped = if info.local_transport {
                 map_local_transport_url(&next)
@@ -319,10 +329,7 @@ fn open_download_stream(info: &UpdateInfo) -> Result<reqwest::blocking::Response
                 next
             };
             if mapped == current_url {
-                return Err(tr!(
-                "update.redirect_loop",
-                "download redirect loop"
-            ));
+                return Err(tr!("update.redirect_loop", "download redirect loop"));
             }
             current_url = mapped;
             continue;
@@ -348,22 +355,24 @@ fn download_update_to_file(
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
     if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| tr!(
+        fs::create_dir_all(parent).map_err(|error| {
+            tr!(
                 "update.create_folder_failed",
                 "could not create update folder: {error}",
                 error = error
-            ))?;
+            )
+        })?;
     }
     let mut response = open_download_stream(info)?;
     let expected = response.content_length().or(info.size);
     let platform = platform_name().unwrap_or("");
-    let mut file = fs::File::create(destination)
-        .map_err(|error| tr!(
-                "update.create_file_failed",
-                "could not create update file: {error}",
-                error = error
-            ))?;
+    let mut file = fs::File::create(destination).map_err(|error| {
+        tr!(
+            "update.create_file_failed",
+            "could not create update file: {error}",
+            error = error
+        )
+    })?;
     progress(0, expected);
     let mut downloaded = 0u64;
     let mut last_bytes = 0u64;
@@ -371,22 +380,23 @@ fn download_update_to_file(
     let mut buffer = [0u8; 64 * 1024];
     let result = (|| -> Result<(), String> {
         loop {
-            let read = response
-                .read(&mut buffer)
-                .map_err(|error| tr!(
+            let read = response.read(&mut buffer).map_err(|error| {
+                tr!(
                     "common.download_failed",
                     "download failed: {error}",
                     error = error
-                ))?;
+                )
+            })?;
             if read == 0 {
                 break;
             }
-            file.write_all(&buffer[..read])
-                .map_err(|error| tr!(
+            file.write_all(&buffer[..read]).map_err(|error| {
+                tr!(
                     "update.write_file_failed",
                     "could not write update file: {error}",
                     error = error
-                ))?;
+                )
+            })?;
             downloaded += read as u64;
             let now = Instant::now();
             if downloaded - last_bytes >= PROGRESS_INTERVAL_BYTES
@@ -397,12 +407,13 @@ fn download_update_to_file(
                 last_report = now;
             }
         }
-        file.flush()
-            .map_err(|error| tr!(
+        file.flush().map_err(|error| {
+            tr!(
                 "update.flush_file_failed",
                 "could not flush update file: {error}",
                 error = error
-            ))?;
+            )
+        })?;
         if let Some(expected_size) = expected
             && downloaded != expected_size
         {
@@ -428,19 +439,20 @@ fn download_update_to_file(
     }
     let mut header = [0u8; 4];
     let header_result = (|| -> Result<(), String> {
-        let mut handle = fs::File::open(destination)
-            .map_err(|error| tr!(
-                    "update.read_file_failed",
-                    "could not read update file: {error}",
-                    error = error
-                ))?;
-        let _ = handle
-            .read(&mut header)
-            .map_err(|error| tr!(
-                    "update.read_file_failed",
-                    "could not read update file: {error}",
-                    error = error
-                ))?;
+        let mut handle = fs::File::open(destination).map_err(|error| {
+            tr!(
+                "update.read_file_failed",
+                "could not read update file: {error}",
+                error = error
+            )
+        })?;
+        let _ = handle.read(&mut header).map_err(|error| {
+            tr!(
+                "update.read_file_failed",
+                "could not read update file: {error}",
+                error = error
+            )
+        })?;
         Ok(())
     })();
     if let Err(error) = header_result {
@@ -466,12 +478,13 @@ fn download_update_to_file(
 
 fn staging_path(version: u32) -> Result<PathBuf, String> {
     let directory = crate::app_assets::freeloid_data_dir().join("updates");
-    fs::create_dir_all(&directory)
-        .map_err(|error| tr!(
-                "update.windows_folder_failed",
-                "could not create updates folder: {error}",
-                error = error
-            ))?;
+    fs::create_dir_all(&directory).map_err(|error| {
+        tr!(
+            "update.windows_folder_failed",
+            "could not create updates folder: {error}",
+            error = error
+        )
+    })?;
     Ok(directory.join(format!(
         "freeloid-{}-{}.download",
         version,
@@ -483,41 +496,42 @@ fn staging_path(version: u32) -> Result<PathBuf, String> {
 fn replace_unix_executable(staged: &Path, target: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
 
-    let parent = target
-        .parent()
-        .ok_or_else(|| {
-            tr!(
-                "update.no_parent_folder",
-                "current executable has no parent folder"
-            )
-        })?;
+    let parent = target.parent().ok_or_else(|| {
+        tr!(
+            "update.no_parent_folder",
+            "current executable has no parent folder"
+        )
+    })?;
     let file_name = target
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("freeloid");
     let temporary = parent.join(format!(".{file_name}.update-{}", std::process::id()));
     let result = (|| -> Result<(), String> {
-        fs::copy(staged, &temporary)
-            .map_err(|error| tr!(
-                    "update.copy_failed",
-                    "could not copy update next to executable: {error}",
-                    error = error
-                ))?;
+        fs::copy(staged, &temporary).map_err(|error| {
+            tr!(
+                "update.copy_failed",
+                "could not copy update next to executable: {error}",
+                error = error
+            )
+        })?;
         let permissions = fs::metadata(target)
             .map(|metadata| metadata.permissions())
             .unwrap_or_else(|_| fs::Permissions::from_mode(0o755));
-        fs::set_permissions(&temporary, permissions)
-            .map_err(|error| tr!(
-                    "update.permissions_failed",
-                    "could not set executable permissions: {error}",
-                    error = error
-                ))?;
-        fs::rename(&temporary, target)
-            .map_err(|error| tr!(
-                    "update.replace_failed",
-                    "could not replace executable: {error}",
-                    error = error
-                ))?;
+        fs::set_permissions(&temporary, permissions).map_err(|error| {
+            tr!(
+                "update.permissions_failed",
+                "could not set executable permissions: {error}",
+                error = error
+            )
+        })?;
+        fs::rename(&temporary, target).map_err(|error| {
+            tr!(
+                "update.replace_failed",
+                "could not replace executable: {error}",
+                error = error
+            )
+        })?;
         Ok(())
     })();
     if result.is_err() {
@@ -543,14 +557,13 @@ fn spawn_unix_relaunch(target: &Path) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    command
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| tr!(
-                "update.schedule_restart_failed",
-                "could not schedule restart: {error}",
-                error = error
-            ))
+    command.spawn().map(|_| ()).map_err(|error| {
+        tr!(
+            "update.schedule_restart_failed",
+            "could not schedule restart: {error}",
+            error = error
+        )
+    })
 }
 
 #[cfg(unix)]
@@ -577,12 +590,13 @@ fn apply_update(staged: &Path, target: &Path) -> Result<(), String> {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let directory = crate::app_assets::freeloid_data_dir().join("updates");
-    fs::create_dir_all(&directory)
-        .map_err(|error| tr!(
-                "update.windows_folder_failed",
-                "could not create updates folder: {error}",
-                error = error
-            ))?;
+    fs::create_dir_all(&directory).map_err(|error| {
+        tr!(
+            "update.windows_folder_failed",
+            "could not create updates folder: {error}",
+            error = error
+        )
+    })?;
     let script_path = directory.join(format!("install-{}.cmd", std::process::id()));
     let target_text = batch_escape(&target.to_string_lossy());
     let staged_text = batch_escape(&staged.to_string_lossy());
@@ -620,12 +634,13 @@ fn apply_update(staged: &Path, target: &Path) -> Result<(), String> {
         staged = staged_text,
         arguments = arguments,
     );
-    fs::write(&script_path, script)
-        .map_err(|error| tr!(
-                "update.windows_script_failed",
-                "could not write Windows updater script: {error}",
-                error = error
-            ))?;
+    fs::write(&script_path, script).map_err(|error| {
+        tr!(
+            "update.windows_script_failed",
+            "could not write Windows updater script: {error}",
+            error = error
+        )
+    })?;
     Command::new("cmd.exe")
         .arg("/D")
         .arg("/C")
@@ -636,11 +651,13 @@ fn apply_update(staged: &Path, target: &Path) -> Result<(), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map(|_| ())
-        .map_err(|error| tr!(
+        .map_err(|error| {
+            tr!(
                 "update.windows_start_failed",
                 "could not start Windows updater: {error}",
                 error = error
-            ))
+            )
+        })
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
@@ -655,12 +672,13 @@ fn perform_update(
     info: &UpdateInfo,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
-    let target = env::current_exe()
-        .map_err(|error| tr!(
-                "update.locate_exe_failed",
-                "could not locate current executable: {error}",
-                error = error
-            ))?;
+    let target = env::current_exe().map_err(|error| {
+        tr!(
+            "update.locate_exe_failed",
+            "could not locate current executable: {error}",
+            error = error
+        )
+    })?;
     let staged = staging_path(info.version)?;
     if let Err(error) = download_update_to_file(info, &staged, progress) {
         let _ = fs::remove_file(&staged);
@@ -776,9 +794,9 @@ impl UpdateChecker {
                 Ok(result) => Some(result),
                 Err(TryRecvError::Empty) => None,
                 Err(TryRecvError::Disconnected) => Some(Err(tr!(
-                "update.check_worker_stopped",
-                "update check worker stopped"
-            ))),
+                    "update.check_worker_stopped",
+                    "update check worker stopped"
+                ))),
             };
             if let Some(result) = result {
                 self.receiver = None;
@@ -841,10 +859,7 @@ impl UpdateChecker {
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        finished = Some(Err(tr!(
-                            "update.worker_stopped",
-                            "update worker stopped"
-                        )));
+                        finished = Some(Err(tr!("update.worker_stopped", "update worker stopped")));
                         break;
                     }
                 }
@@ -883,38 +898,52 @@ impl UpdateChecker {
         let mut request_check = false;
         let mut install_request: Option<UpdateInfo> = None;
         let mut external_url = None;
+        let accent = egui::Color32::from_rgb(0xE2, 0x2F, 0x4C);
+        let muted = egui::Color32::from_gray(165);
+        let panel_fill = egui::Color32::from_rgb(29, 30, 35);
+        let panel_line = egui::Color32::from_gray(65);
         egui::Window::new(tr!("update.title", "Updates"))
             .id(egui::Id::unique("updates_modal"))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .title_bar(false)
             .collapsible(false)
-            .resizable(false)
-            .default_width(450.)
+            .resizable(true)
+            .default_size(egui::vec2(640., 620.))
+            .min_size(egui::vec2(500., 380.))
             .show(ctx, |ui| {
-                ui.set_min_width(420.);
+                ui.set_min_width(480.);
+                ui.spacing_mut().item_spacing.y = 8.;
                 ui.horizontal(|ui| {
-                    ui.heading(tr!("update.title", "Updates"));
-                    let button_size = egui::vec2(32., 32.);
-                    ui.add_space((ui.available_width() - button_size.x).max(0.));
-                    if ui
-                        .add_sized(
-                            button_size,
-                            egui::Button::new(egui::RichText::new("×").size(24.))
-                                .corner_radius(egui::CornerRadius::same(7)),
-                        )
-                        .on_hover_text(tr!("common.close", "Close"))
-                        .clicked()
-                    {
-                        close = true;
-                    }
+                    ui.heading(
+                        egui::RichText::new(tr!("update.title", "Updates"))
+                            .size(22.)
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let button_size = egui::vec2(34., 34.);
+                        if ui
+                            .add_sized(
+                                button_size,
+                                egui::Button::new(egui::RichText::new("×").size(24.))
+                                    .corner_radius(egui::CornerRadius::same(7)),
+                            )
+                            .on_hover_text(tr!("common.close", "Close"))
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
                 });
                 ui.separator();
-                ui.label(tr!(
-                    "update.installed_version",
-                    "Installed version: {version}",
-                    version = app_version()
-                ));
-                ui.add_space(10.);
+                ui.label(
+                    egui::RichText::new(tr!(
+                        "update.installed_version",
+                        "Installed version: {version}",
+                        version = app_version()
+                    ))
+                    .color(muted),
+                );
+                ui.add_space(4.);
                 match &self.state {
                     UpdateState::Idle => {
                         ui.label(tr!(
@@ -935,17 +964,19 @@ impl UpdateChecker {
                                 "You're using the latest version ({version}).",
                                 version = app_version()
                             ))
-                            .strong(),
+                            .strong()
+                            .size(15.5),
                         );
                     }
                     UpdateState::Available(info) => {
                         ui.label(
                             egui::RichText::new(tr!(
-                            "update.version_available",
-                            "Version {version} is available.",
-                            version = info.version
-                        ))
-                                .strong(),
+                                "update.version_available",
+                                "Version {version} is available.",
+                                version = info.version
+                            ))
+                            .strong()
+                            .size(17.5),
                         );
                         ui.label(tr!(
                             "update.installed_new",
@@ -960,42 +991,85 @@ impl UpdateChecker {
                                 size = format!("{:.1}", size as f64 / (1024. * 1024.))
                             ));
                         }
-                        if let Some(notes) = info.release_notes.as_deref() {
-                            let mut preview: String =
-                                notes.lines().take(4).collect::<Vec<_>>().join("\n");
-                            if preview.chars().count() > 240 {
-                                preview = preview.chars().take(240).collect::<String>() + "…";
-                            }
-                            if !preview.is_empty() {
-                                ui.add_space(4.);
-                                ui.label(egui::RichText::new(preview).small());
-                            }
+                        if let Some(notes) = info.release_notes.as_deref()
+                            && !notes.trim().is_empty()
+                        {
+                            ui.add_space(4.);
+                            ui.label(
+                                egui::RichText::new(tr!("update.whats_new", "What's new"))
+                                    .strong()
+                                    .size(15.),
+                            );
+                            let notes_height = (ui.available_height() - 160.).max(140.);
+                            egui::Frame::new()
+                                .fill(panel_fill)
+                                .stroke(egui::Stroke::new(1., panel_line))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::same(10))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("update_release_notes_scroll")
+                                        .max_height(notes_height)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(notes).size(13.5),
+                                                )
+                                                .wrap(),
+                                            );
+                                        });
+                                });
                         }
-                        ui.add_space(8.);
-                        ui.label(tr!(
-                            "update.update_and_restart_info",
-                            "Update and restart downloads the new build, replaces the app and restarts Freeloid."
-                        ));
                         ui.add_space(4.);
-                        ui.horizontal(|ui| {
-                            if ui
-                                .button(tr!(
+                        ui.label(
+                            egui::RichText::new(tr!(
+                                "update.update_and_restart_info",
+                                "Update and restart downloads the new build, replaces the app and restarts Freeloid."
+                            ))
+                            .size(12.5)
+                            .color(muted),
+                        );
+                        ui.add_space(4.);
+                        ui.horizontal_wrapped(|ui| {
+                            let update_button = egui::Button::new(
+                                egui::RichText::new(tr!(
                                     "update.update_and_restart_button",
                                     "Update and restart"
                                 ))
-                                .clicked()
-                            {
+                                .strong()
+                                .size(15.)
+                                .color(egui::Color32::WHITE),
+                            )
+                            .fill(accent)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(egui::CornerRadius::same(8))
+                            .min_size(egui::vec2(220., 44.));
+                            if ui.add(update_button).clicked() {
                                 install_request = Some(info.clone());
                             }
                             if ui
-                                .button(tr!("update.download_page", "Download page"))
+                                .add(
+                                    egui::Button::new(tr!(
+                                        "update.download_page",
+                                        "Download page"
+                                    ))
+                                    .min_size(egui::vec2(120., 36.)),
+                                )
                                 .clicked()
                             {
                                 external_url = Some(info.download_url.clone());
                             }
                             if info.release_url.is_some()
                                 && ui
-                                    .button(tr!("update.release_notes", "Release notes"))
+                                    .add(
+                                        egui::Button::new(tr!(
+                                            "update.release_notes",
+                                            "Release notes"
+                                        ))
+                                        .min_size(egui::vec2(120., 36.)),
+                                    )
                                     .clicked()
                             {
                                 external_url = info.release_url.clone();
@@ -1013,14 +1087,15 @@ impl UpdateChecker {
                                 "Downloading Freeloid {version}…",
                                 version = info.version
                             ))
-                            .strong(),
+                            .strong()
+                            .size(17.),
                         );
                         let fraction = total
                             .as_ref()
                             .filter(|value| **value > 0)
                             .map(|value| (*downloaded as f32 / *value as f32).clamp(0., 1.))
                             .unwrap_or(0.);
-                        let width = ui.available_width().clamp(120., 400.);
+                        let width = ui.available_width().clamp(120., 520.);
                         ui.add(
                             egui::ProgressBar::new(fraction)
                                 .show_percentage()
@@ -1045,7 +1120,8 @@ impl UpdateChecker {
                                 "update.restart_automatically",
                                 "Freeloid will restart automatically when the update is ready."
                             ))
-                            .small(),
+                            .size(12.5)
+                            .color(muted),
                         );
                     }
                     UpdateState::Restarting => {
@@ -1063,14 +1139,24 @@ impl UpdateChecker {
                             tr!("update.could_not_update", "Could not update Freeloid."),
                         );
                         ui.add_space(4.);
-                        ui.label(egui::RichText::new(error).small().weak());
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(error)
+                                    .size(12.5)
+                                    .color(egui::Color32::from_gray(200)),
+                            )
+                            .wrap(),
+                        );
                         if let Some(url) = self.fallback_download_url.as_deref() {
                             ui.add_space(6.);
                             if ui
-                                .button(tr!(
-                                    "update.open_download_page",
-                                    "Open download page"
-                                ))
+                                .add(
+                                    egui::Button::new(tr!(
+                                        "update.open_download_page",
+                                        "Open download page"
+                                    ))
+                                    .min_size(egui::vec2(160., 36.)),
+                                )
                                 .clicked()
                             {
                                 external_url = Some(url.to_owned());
@@ -1078,7 +1164,9 @@ impl UpdateChecker {
                         }
                     }
                 }
-                ui.add_space(12.);
+                ui.add_space(8.);
+                ui.separator();
+                ui.add_space(4.);
                 let busy = matches!(
                     self.state,
                     UpdateState::Checking | UpdateState::Downloading { .. } | UpdateState::Restarting
@@ -1087,18 +1175,27 @@ impl UpdateChecker {
                     if ui
                         .add_enabled(
                             !busy && self.install_receiver.is_none(),
-                            egui::Button::new(tr!("update.check_button", "Check for updates")),
+                            egui::Button::new(tr!(
+                                "update.check_button",
+                                "Check for updates"
+                            ))
+                            .min_size(egui::vec2(170., 36.)),
                         )
                         .clicked()
                     {
                         request_check = true;
                     }
-                    if ui
-                        .button(tr!("common.close", "Close"))
-                        .clicked()
-                    {
-                        close = true;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(tr!("common.close", "Close"))
+                                    .min_size(egui::vec2(110., 36.)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
                 });
             });
         if let Some(url) = external_url
@@ -1136,19 +1233,25 @@ mod tests {
 
     #[test]
     fn update_versions_compare_as_plain_integers() {
-        assert_eq!(app_version(), 1);
+        let current = app_version();
+        assert!(current >= 1);
+        let next = current + 1;
         let newer = parse_latest_response(
-            r#"{"version": 2, "tag": "v2", "download_url": "https://freeloid.com/download/linux-latest", "size": 1234}"#,
-            1,
+            &format!(
+                r#"{{"version": {next}, "tag": "v{next}", "download_url": "https://freeloid.com/download/linux-latest", "size": 1234}}"#
+            ),
+            current,
         )
         .unwrap()
         .unwrap();
-        assert_eq!(newer.version, 2);
+        assert_eq!(newer.version, next);
         assert_eq!(newer.size, Some(1234));
         assert!(
             parse_latest_response(
-                r#"{"version": 1, "tag": "v1", "download_url": "https://freeloid.com/download/linux-latest"}"#,
-                1,
+                &format!(
+                    r#"{{"version": {current}, "tag": "v{current}", "download_url": "https://freeloid.com/download/linux-latest"}}"#
+                ),
+                current,
             )
             .unwrap()
             .is_none()
@@ -1156,10 +1259,54 @@ mod tests {
         assert!(
             parse_latest_response(
                 r#"{"version": 123, "tag": "v123", "download_url": "https://freeloid.com/download/linux-latest"}"#,
-                1,
+                current,
             )
             .unwrap()
             .is_some()
+        );
+    }
+
+    #[test]
+    fn updates_window_has_roomy_default_size() {
+        let mut checker = UpdateChecker {
+            window_open: true,
+            state: UpdateState::Available(UpdateInfo {
+                version: app_version() + 1,
+                tag: format!("v{}", app_version() + 1),
+                download_url: "https://freeloid.com/download/linux-latest".into(),
+                release_url: None,
+                release_notes: Some(
+                    (1..=25)
+                        .map(|index| format!("Change {index}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                size: Some(42 * 1024 * 1024),
+                local_transport: false,
+            }),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        crate::install_fonts(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 900.));
+        let mut status = String::new();
+        let mut rect = None;
+        for frame in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(frame as f64 / 60.),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                checker.show_window(ui.ctx(), &mut status);
+            });
+            output.textures_delta.clear();
+            rect = ctx.memory(|m| m.area_rect(egui::Id::unique("updates_modal")));
+        }
+        let rect = rect.expect("updates window should be visible");
+        assert!(
+            rect.width() >= 600. && rect.height() >= 580.,
+            "updates window should be roomy by default: {rect:?}"
         );
     }
 

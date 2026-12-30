@@ -8,6 +8,7 @@ pub use time::TimeAxis;
 pub const TICKS_PER_QUARTER: i32 = 480;
 pub const UTAU_ENGINE_ID: &str = "utau";
 pub const SYNTHV_ENGINE_ID: &str = "synthv";
+pub const V4_ENGINE_ID: &str = "v4";
 pub const V6_ENGINE_ID: &str = "v6";
 pub const V7_ENGINE_ID: &str = "v7";
 
@@ -120,6 +121,21 @@ pub struct SynthVNoteSettings {
     pub synthv_language_override: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synthv_phoneset_override: Option<String>,
+    /// Phoneme rows from a VOCALOID4 VSQX `<p>` element (space separated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v4_phonemes: Option<String>,
+    /// Note velocity from a VOCALOID4 VSQX `<v>` element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v4_velocity: Option<u8>,
+    /// Note-level VOCALOID4 style values from `<nStyle>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub v4_style: Vec<(String, String)>,
+    /// VOCALOID4 vibrato depth sequence (`vibDep`), raw (position, elevation).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub v4_vib_dep: Vec<(i64, i64)>,
+    /// VOCALOID4 vibrato rate sequence (`vibRate`), raw (position, elevation).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub v4_vib_rate: Vec<(i64, i64)>,
 }
 
 impl Default for SynthVNoteSettings {
@@ -133,6 +149,11 @@ impl Default for SynthVNoteSettings {
             synthv_rap_intonation: None,
             synthv_language_override: None,
             synthv_phoneset_override: None,
+            v4_phonemes: None,
+            v4_velocity: None,
+            v4_style: Vec::new(),
+            v4_vib_dep: Vec::new(),
+            v4_vib_rate: Vec::new(),
         }
     }
 }
@@ -531,6 +552,12 @@ pub struct SynthVPartSettings {
     pub synthv_pitch_offset: i32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub synthv_vibrato_envelope: Vec<(i32, f32)>,
+    /// Part-level VOCALOID4 style values from `<pStyle>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub v4_style: Vec<(String, String)>,
+    /// Part-level VOCALOID4 control changes as `(relative_tick, id, value)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub v4_cc: Vec<(i32, String, i64)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -656,6 +683,26 @@ pub struct EngineSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synthv_model_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synthv_speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub synthv_loudness: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub synthv_tension: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub synthv_breathiness: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub synthv_gender: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub synthv_tone_shift: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub synthv_pitch_shift: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub synthv_key_shift: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v4_language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v4_resolution: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub v6_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub v6_speaker: Option<String>,
@@ -681,6 +728,16 @@ impl Default for EngineSettings {
             synthv_seed: default_synthv_seed(),
             synthv_pitch_seed: default_synthv_seed(),
             synthv_model_identity: None,
+            synthv_speaker: None,
+            synthv_loudness: 0.0,
+            synthv_tension: 0.0,
+            synthv_breathiness: 0.0,
+            synthv_gender: 0.0,
+            synthv_tone_shift: 0.0,
+            synthv_pitch_shift: 0.0,
+            synthv_key_shift: 0.0,
+            v4_language: None,
+            v4_resolution: None,
             v6_language: None,
             v6_speaker: None,
             v7_language: None,

@@ -672,12 +672,16 @@ impl FreeloidApp {
             && let Some(track) = self.project.tracks.get(self.selected_track)
             && matches!(
                 engine::backend(&track.engine_id),
-                Ok(engine::Backend::SynthV | engine::Backend::V6 | engine::Backend::V7)
+                Ok(engine::Backend::SynthV
+                    | engine::Backend::V4
+                    | engine::Backend::V6
+                    | engine::Backend::V7)
             )
             && let Some(path) = selected_voice_path.as_deref()
         {
             let texture = match engine::backend(&track.engine_id) {
                 Ok(engine::Backend::SynthV) => self.synthv_portrait_texture(ui.ctx(), path),
+                Ok(engine::Backend::V4) => self.v4_portrait_texture(ui.ctx(), path),
                 Ok(engine::Backend::V6) => self.v6_portrait_texture(ui.ctx(), path),
                 Ok(engine::Backend::V7) => self.v7_portrait_texture(ui.ctx(), path),
                 _ => None,
@@ -1148,7 +1152,7 @@ impl FreeloidApp {
             use PitchPointShape::*;
             if index == 0 {
                 let snap_label = tr!("piano.snap_previous_note", "Snap to previous note");
-            super::accent_checkbox(ui, &mut n.snap_first, &snap_label);
+                super::accent_checkbox(ui, &mut n.snap_first, &snap_label);
             }
             for (shape, label) in [
                 (InOut, tr!("piano.shape_sine_inout", "Sine in/out")),
@@ -1218,20 +1222,48 @@ impl FreeloidApp {
             }
             ui.menu_button(tr!("piano.vibrato", "Vibrato"), |ui| {
                 let v = &mut n.vibrato;
-                if ui.button(tr!("piano.vibrato_standard", "Standard")).clicked() {
+                if ui
+                    .button(tr!("piano.vibrato_standard", "Standard"))
+                    .clicked()
+                {
                     *v = model::Vibrato {
                         length: 75.,
                         ..Default::default()
                     };
                 }
                 for (value, min, max, text) in [
-                    (&mut v.length, 0., 100., tr!("piano.vibrato_length", "Length %")),
-                    (&mut v.period, 5., 500., tr!("piano.vibrato_period", "Period ms")),
-                    (&mut v.depth, 5., 200., tr!("piano.vibrato_depth", "Depth ct")),
+                    (
+                        &mut v.length,
+                        0.,
+                        100.,
+                        tr!("piano.vibrato_length", "Length %"),
+                    ),
+                    (
+                        &mut v.period,
+                        5.,
+                        500.,
+                        tr!("piano.vibrato_period", "Period ms"),
+                    ),
+                    (
+                        &mut v.depth,
+                        5.,
+                        200.,
+                        tr!("piano.vibrato_depth", "Depth ct"),
+                    ),
                     (&mut v.fade_in, 0., 100., tr!("piano.vibrato_in", "In %")),
                     (&mut v.fade_out, 0., 100., tr!("piano.vibrato_out", "Out %")),
-                    (&mut v.shift, 0., 100., tr!("piano.vibrato_shift", "Shift %")),
-                    (&mut v.drift, -100., 100., tr!("piano.vibrato_drift", "Drift %")),
+                    (
+                        &mut v.shift,
+                        0.,
+                        100.,
+                        tr!("piano.vibrato_shift", "Shift %"),
+                    ),
+                    (
+                        &mut v.drift,
+                        -100.,
+                        100.,
+                        tr!("piano.vibrato_drift", "Drift %"),
+                    ),
                     (
                         &mut v.vol_link,
                         -100.,

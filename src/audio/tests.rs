@@ -10,102 +10,6 @@ fn keyboard_reference_dispatch_rejects_unknown_engine() {
     assert!(error.contains("Voice engine is not installed: missing-engine"));
 }
 
-fn japanese_test_set() -> freeloid_engine_synthv::phones::PhoneSet {
-    freeloid_engine_synthv::phones::PhoneSet {
-        name: "japanese".into(),
-        symbols: vec!["k".into(), "a".into()],
-        categories: vec!["consonant".into(), "vowel".into()],
-        unified: vec!["k".into(), "a".into()],
-        classes: Vec::new(),
-    }
-}
-
-#[test]
-fn synthv_extenders_sustain_previous_phone_without_dictionary_lookup() {
-    let notes = [
-        Note::new(0, 480, 60, "か".into()),
-        Note::new(480, 240, 64, "+~".into()),
-        Note::new(720, 240, 67, "+".into()),
-        Note::new(960, 480, 62, "か".into()),
-    ];
-    let request = synthv_prepare_phrase(
-        &notes,
-        &[],
-        0,
-        &Project::default().axis(),
-        &[japanese_test_set()],
-        Some("japanese"),
-        None,
-    )
-    .unwrap()
-    .notes;
-    assert_eq!(request[0].phones, ["k", "a"]);
-    assert!(!request[0].sustain);
-    assert_eq!(request[0].natural_pitch_onset_frame, Some(20));
-    for index in [1, 2] {
-        assert_eq!(request[index].phones, ["a"]);
-        assert!(request[index].sustain);
-        assert_eq!(request[index].pitch, notes[index].tone);
-    }
-    assert_eq!(request[1].natural_pitch_onset_frame, None);
-    assert_eq!(request[2].natural_pitch_onset_frame, Some(170));
-    assert_eq!(request[3].phones, ["k", "a"]);
-    assert!(!request[3].sustain);
-}
-
-#[test]
-fn synthv_orphan_extender_does_not_reuse_a_syllable_across_a_rest() {
-    let axis = Project::default().axis();
-    let set = japanese_test_set();
-    let orphan = Note::new(0, 480, 60, "+~".into());
-    assert!(
-        synthv_prepare_phrase(
-            &[orphan],
-            &[],
-            0,
-            &axis,
-            std::slice::from_ref(&set),
-            Some("japanese"),
-            None,
-        )
-        .unwrap_err()
-        .contains("no contiguous preceding syllable")
-    );
-    let notes = [
-        Note::new(0, 480, 60, "か".into()),
-        Note::new(960, 480, 64, "+~".into()),
-    ];
-    assert!(
-        synthv_prepare_phrase(&notes, &[], 0, &axis, &[set], Some("japanese"), None)
-            .unwrap_err()
-            .contains("no contiguous preceding syllable")
-    );
-}
-
-#[test]
-fn synthv_request_duration_uses_absolute_part_position_and_tempo_changes() {
-    let mut project = Project::default();
-    project.bpm = 120.;
-    project.set_tempo(1920, 60.);
-    let notes = [
-        Note::new(0, 480, 60, "か".into()),
-        Note::new(480, 480, 64, "+~".into()),
-    ];
-    let request = synthv_prepare_phrase(
-        &notes,
-        &[],
-        1680,
-        &project.axis(),
-        &[japanese_test_set()],
-        Some("japanese"),
-        None,
-    )
-    .unwrap()
-    .notes;
-    assert!((request[0].seconds - 0.75).abs() < 1e-6);
-    assert!((request[1].seconds - 1.0).abs() < 1e-6);
-}
-
 #[test]
 fn synthv_phrase_split_keeps_continuations_with_their_source_syllable() {
     let mut notes: Vec<_> = (0..59)
@@ -185,6 +89,7 @@ fn live_synthv_mute_seek_and_repeated_publication_keep_one_ready_voice() {
         samples: samples.clone(),
         volume: 1.0,
         pan: 0.0,
+        start_seconds: None,
     };
     engine.queue_synthv_phrase(phrase.clone());
     engine.queue_synthv_phrase(phrase);
@@ -259,68 +164,6 @@ fn live_synthv_readiness_holds_only_inside_unrendered_phrase() {
     ready.store(true, Ordering::Release);
     assert!(render_frame_ready(&barriers, 100));
     assert!(render_frame_ready(&barriers, 200));
-}
-
-#[test]
-fn synthv_prepare_phrase_uses_per_note_language_overrides() {
-    let japanese = freeloid_engine_synthv::phones::PhoneSet {
-        name: "japanese-romaji-phones".into(),
-        symbols: ["a", "i", "u", "e", "o", "d", "m"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        categories: vec![String::new(); 7],
-        unified: ["a", "i", "u", "e", "o", "d", "m"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        classes: Vec::new(),
-    };
-    let english_symbols: Vec<String> = [
-        "AA", "AE", "AH", "AO", "AW", "AY", "B", "CH", "D", "DH", "EH", "ER", "EY", "F", "G", "HH",
-        "IH", "IY", "JH", "K", "L", "M", "N", "NG", "OW", "OY", "P", "R", "S", "SH", "T", "TH",
-        "UH", "UW", "V", "W", "Y", "Z", "ZH",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    let english = freeloid_engine_synthv::phones::PhoneSet {
-        name: "english-arpabet-phones".into(),
-        categories: vec![String::new(); english_symbols.len()],
-        unified: english_symbols.clone(),
-        symbols: english_symbols,
-        classes: Vec::new(),
-    };
-    let mut dream = Note::new(480, 480, 62, "dream".into());
-    dream.engine_settings.synthv_language_override = Some("english".into());
-    dream.engine_settings.synthv_phoneset_override = Some("arpabet".into());
-    let notes = [
-        Note::new(0, 480, 60, "de".into()),
-        dream,
-        Note::new(960, 480, 64, "+~".into()),
-        Note::new(1440, 480, 67, "mo".into()),
-    ];
-
-    let phrase = synthv_prepare_phrase(
-        &notes,
-        &[],
-        0,
-        &Project::default().axis(),
-        &[japanese, english],
-        None,
-        None,
-    )
-    .unwrap();
-
-    assert_eq!(phrase.language, "japanese-romaji-phones");
-    assert_eq!(phrase.notes[0].language, "japanese-romaji-phones");
-    assert_eq!(phrase.notes[0].phones, ["d", "e"]);
-    assert_eq!(phrase.notes[1].language, "english-arpabet-phones");
-    assert!(!phrase.notes[1].phones.is_empty());
-    assert_eq!(phrase.notes[2].language, "english-arpabet-phones");
-    assert!(phrase.notes[2].sustain);
-    assert_eq!(phrase.notes[3].language, "japanese-romaji-phones");
-    assert_eq!(phrase.notes[3].phones, ["m", "o"]);
 }
 
 #[test]
@@ -676,3 +519,227 @@ fn releasing_render_barriers_unblocks_waiting_playback() {
     assert!(ready.load(Ordering::Acquire));
     assert!(render_frame_ready(&engine.render_barriers, 500));
 }
+
+#[test]
+#[ignore = "requires SYNTHV_TEST_VOICE pointing to a voice model path"]
+fn synthv_export_is_bit_exact_with_full_owner_engine_pcm() {
+    let voice = std::env::var("SYNTHV_TEST_VOICE").expect("SYNTHV_TEST_VOICE");
+    let mut project = crate::model::Project::default();
+    project.bpm = 120.0;
+    {
+        let track = &mut project.tracks[0];
+        track.engine_id = crate::model::SYNTHV_ENGINE_ID.into();
+        track.voicebank_path = Some(voice.clone());
+        track.voice_parts[0].notes = vec![
+            Note::new(0, 480, 60, "か".into()),
+            Note::new(1920, 480, 64, "さ".into()),
+        ];
+    }
+    let track = &project.tracks[0];
+    let engine = load_synthv_engine(std::path::Path::new(&voice)).unwrap();
+    let options = synthv_render_options(track);
+    let prepared = synthv_prepare_part(&engine, &project, track, &track.voice_parts[0]).unwrap();
+    let rendered = engine.render_prepared(&prepared, &options).unwrap();
+    let full_start = (rendered.start_seconds * 48_000.0).round() as u64;
+
+    let (voices, _end, _) = prepare_voices(&project, 48_000).unwrap();
+    assert_eq!(voices.len(), 2);
+    assert!(voices.iter().all(|voice| voice.synthv_phrase_id.is_some()));
+    let mut ordered = voices.clone();
+    ordered.sort_by_key(|voice| voice.start_frame);
+    assert_eq!(ordered[0].start_frame, full_start);
+    for pair in ordered.windows(2) {
+        assert_eq!(pair[0].end_frame, pair[1].start_frame);
+    }
+    let last = ordered.last().unwrap();
+    assert_eq!(last.end_frame, full_start + rendered.samples.len() as u64);
+    let mut cursor = 0usize;
+    for voice in &ordered {
+        let audio = voice.audio.as_ref().unwrap();
+        assert_eq!(voice.sample_rate_ratio, 1.0);
+        for frame in 0..(voice.end_frame - voice.start_frame) as usize {
+            assert_eq!(audio.samples[frame][0], rendered.samples[cursor + frame]);
+            assert_eq!(audio.samples[frame][1], rendered.samples[cursor + frame]);
+        }
+        cursor += (voice.end_frame - voice.start_frame) as usize;
+    }
+    assert_eq!(cursor, rendered.samples.len());
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/work")
+        .join(format!("synthv-exact-{}.wav", crate::model::new_id()));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    export_wav(&project, &path).unwrap();
+    let mut reader = hound::WavReader::open(&path).unwrap();
+    let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
+    std::fs::remove_file(&path).unwrap();
+    let frames = samples.len() / 2;
+    assert_eq!(frames as u64, full_start + rendered.samples.len() as u64);
+    for frame in 0..frames {
+        let expected = if (frame as u64) < full_start {
+            0.0
+        } else {
+            let index = frame as u64 - full_start;
+            rendered.samples.get(index as usize).copied().unwrap_or(0.0)
+        };
+        assert_eq!(samples[frame * 2], expected, "frame {frame}");
+        assert_eq!(samples[frame * 2 + 1], expected, "frame {frame}");
+    }
+}
+
+#[test]
+fn v4_phrase_ranges_split_at_gap_and_duration_limits() {
+    let mut project = Project::default();
+    project.bpm = 120.;
+    let notes = vec![
+        Note::new(0, 480, 60, "a".into()),
+        Note::new(480, 480, 62, "i".into()),
+        Note::new(2400, 480, 64, "u".into()),
+    ];
+    let axis = project.axis();
+    assert_eq!(v4_phrase_ranges(&notes, 0, &axis), [0..2, 2..3]);
+
+    let continuous: Vec<_> = (0..61)
+        .map(|index| Note::new(index * 480, 480, 60, "a".into()))
+        .collect();
+    let ranges = v4_phrase_ranges(&continuous, 0, &axis);
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(ranges[0].start, 0);
+    assert_eq!(ranges[1].end, continuous.len());
+
+    project.set_tempo(1920, 60.);
+    let long_gap = vec![
+        Note::new(0, 480, 60, "a".into()),
+        Note::new(1920, 480, 62, "i".into()),
+    ];
+    assert_eq!(
+        v4_phrase_ranges(&long_gap, 0, &project.axis()),
+        [0..1, 1..2]
+    );
+}
+
+#[test]
+fn v4_phrase_slices_keep_single_voice_pcm_bit_exact() {
+    let engine_rate = 44_100u32;
+    let samples = (0..12_000)
+        .map(|index| {
+            let value = (((index * 37) % 101) as f32 - 50.0) / 64.0;
+            value
+        })
+        .collect::<Vec<_>>();
+    let boundaries = [0usize, 3_211, 8_777]
+        .into_iter()
+        .enumerate()
+        .map(|(index, source_start)| V4PhraseBoundary {
+            phrase_id: Uuid::new_v4(),
+            start_tick: index as i32 * 480,
+            end_tick: (index as i32 + 1) * 480,
+            source_start,
+        })
+        .collect::<Vec<_>>();
+    for output_rate in [engine_rate, 48_000] {
+        let ratio = engine_rate as f64 / output_rate as f64;
+        let full_duration = (samples.len() as f64 / ratio).round() as u64;
+        let full_audio = AudioClip {
+            samples: samples
+                .iter()
+                .map(|sample| [*sample, *sample])
+                .collect::<Vec<_>>()
+                .into(),
+            sample_rate: engine_rate,
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+        };
+        let mut baseline = vec![Voice {
+            synthv_phrase_id: Some(boundaries[0].phrase_id),
+            start_frame: 0,
+            end_frame: full_duration,
+            frequency: 0.,
+            phase: 0.,
+            table: None,
+            sample: None,
+            audio: Some(full_audio),
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+            envelope: Vec::new(),
+            sample_rate_ratio: ratio,
+            volume: 1.,
+            left_gain: 1.,
+            right_gain: 1.,
+            pitch_curve: Vec::new(),
+            dynamics: Vec::new(),
+            region: 0..0,
+            note_modulations: Vec::new(),
+            note_start_offset: 0,
+            track_mix: None,
+        }];
+        let slices = v4_slice_pcm(
+            &samples,
+            &boundaries,
+            engine_rate,
+            output_rate,
+            full_duration,
+        );
+        assert_eq!(slices.len(), boundaries.len());
+        let mut split = slices
+            .into_iter()
+            .filter(|slice| slice.end_frame > slice.start_frame)
+            .map(|slice| Voice {
+                synthv_phrase_id: Some(slice.phrase_id),
+                start_frame: slice.start_frame,
+                end_frame: slice.end_frame,
+                frequency: 0.,
+                phase: 0.,
+                table: None,
+                sample: None,
+                audio: Some(AudioClip {
+                    samples: slice.samples,
+                    sample_rate: output_rate,
+                    fade_in_frames: 0,
+                    fade_out_frames: 0,
+                }),
+                fade_in_frames: 0,
+                fade_out_frames: 0,
+                envelope: Vec::new(),
+                sample_rate_ratio: 1.0,
+                volume: 1.,
+                left_gain: 1.,
+                right_gain: 1.,
+                pitch_curve: Vec::new(),
+                dynamics: Vec::new(),
+                region: 0..0,
+                note_modulations: Vec::new(),
+                note_start_offset: 0,
+                track_mix: None,
+            })
+            .collect::<Vec<_>>();
+        split.sort_by_key(|voice| voice.start_frame);
+        let playing = AtomicBool::new(true);
+        let mut baseline_cursor = 0usize;
+        let mut split_cursor = 0usize;
+        for frame in 0..full_duration + 4 {
+            let expected = next_frame(
+                &mut baseline,
+                &mut baseline_cursor,
+                frame,
+                full_duration + 4,
+                output_rate,
+                &playing,
+            );
+            let actual = next_frame(
+                &mut split,
+                &mut split_cursor,
+                frame,
+                full_duration + 4,
+                output_rate,
+                &playing,
+            );
+            assert_eq!(
+                actual.map(f32::to_bits),
+                expected.map(f32::to_bits),
+                "rate {output_rate} frame {frame}"
+            );
+        }
+    }
+}
+

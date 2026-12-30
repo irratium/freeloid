@@ -6,15 +6,28 @@
 use anyhow::{Result, bail};
 use std::{
     collections::HashMap,
-    io::Cursor,
+    io::{Cursor, Read},
     sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 use tract_onnx::prelude::*;
 
-const ENGLISH_CMU: &str = include_str!("../assets/english-cmudict.txt");
-const ENGLISH_G2P: &[u8] = include_bytes!("../assets/english-g2p.onnx");
+const ENGLISH_CMU_XZ: &[u8] = include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/embedded/english-cmudict.txt.xz"
+));
+const ENGLISH_G2P_XZ: &[u8] = include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/embedded/english-g2p.onnx.xz"
+));
 const ENGLISH_GRAPHEMES: &str = include_str!("../assets/english-g2p-graphemes.txt");
 const ENGLISH_PHONEMES: &str = include_str!("../assets/english-g2p-phonemes.txt");
+
+fn decompress_xz(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut reader = lzma_rust2::XzReader::new(Cursor::new(bytes), false);
+    let mut output = Vec::new();
+    reader.read_to_end(&mut output)?;
+    Ok(output)
+}
 
 struct EnglishG2p {
     model: Arc<TypedRunnableModel>,
@@ -24,7 +37,8 @@ struct EnglishG2p {
 
 impl EnglishG2p {
     fn load() -> Result<Self> {
-        let mut reader = Cursor::new(ENGLISH_G2P);
+        let model_bytes = decompress_xz(ENGLISH_G2P_XZ)?;
+        let mut reader = Cursor::new(&model_bytes);
         let model = tract_onnx::onnx()
             .model_for_read(&mut reader)?
             .into_optimized()?
@@ -109,7 +123,10 @@ fn english_g2p_model() -> Result<MutexGuard<'static, EnglishG2p>> {
 fn english_dictionary() -> &'static HashMap<String, Vec<String>> {
     static DICTIONARY: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
     DICTIONARY.get_or_init(|| {
-        ENGLISH_CMU
+        let dictionary = decompress_xz(ENGLISH_CMU_XZ)
+            .expect("failed to decompress bundled English CMU dictionary");
+        let dictionary = String::from_utf8_lossy(&dictionary);
+        dictionary
             .lines()
             .filter_map(|line| {
                 if line.starts_with(";;;") {

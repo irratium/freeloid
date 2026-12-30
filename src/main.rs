@@ -17,12 +17,12 @@ mod piano;
 mod platform;
 mod render_hash;
 mod single_instance;
-mod updates;
-mod voice_catalog;
 #[cfg(test)]
 mod tests;
+mod updates;
+mod voice_catalog;
 
-use app_assets::save_cropped_bank_portrait;
+use app_assets::{save_cropped_bank_icon, save_cropped_bank_portrait};
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Sense, Stroke, Vec2};
 use file_formats::{LoadedFile, export_for_extension, load_file};
 #[cfg(test)]
@@ -59,6 +59,68 @@ fn accent_primary() -> Color32 {
 }
 fn accent_hover() -> Color32 {
     Color32::from_rgb(0xEA, 0x60, 0x7A)
+}
+
+pub(crate) fn format_data_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ProgressEta {
+    last_sample: Option<(Instant, f32)>,
+    rate: f32,
+}
+
+impl ProgressEta {
+    pub(crate) fn update(&mut self, fraction: f32, now: Instant) -> Option<Duration> {
+        let fraction = fraction.clamp(0., 1.);
+        if fraction >= 1. {
+            return Some(Duration::ZERO);
+        }
+        if let Some((last_time, last_fraction)) = self.last_sample {
+            if fraction + 0.001 < last_fraction {
+                self.rate = 0.;
+                self.last_sample = Some((now, fraction));
+                return None;
+            }
+            let elapsed = now.saturating_duration_since(last_time).as_secs_f32();
+            let advance = fraction - last_fraction;
+            if elapsed >= 0.25 && advance > 0.0001 {
+                let instant_rate = advance / elapsed;
+                self.rate = if self.rate > 0. {
+                    self.rate * 0.8 + instant_rate * 0.2
+                } else {
+                    instant_rate
+                };
+                self.last_sample = Some((now, fraction));
+            }
+        } else {
+            self.last_sample = Some((now, fraction));
+        }
+        if self.rate <= 0. {
+            return None;
+        }
+        let remaining = (1. - fraction) / self.rate;
+        remaining
+            .is_finite()
+            .then(|| Duration::from_secs_f32(remaining.clamp(0., 30. * 24. * 60. * 60.)))
+    }
+}
+
+pub(crate) fn format_eta(duration: Duration) -> String {
+    let total_secs = duration.as_secs_f64().ceil().max(0.) as u64;
+    format!("{}:{:02}", total_secs / 60, total_secs % 60)
 }
 
 fn track_color(index: usize) -> Color32 {
@@ -211,6 +273,12 @@ struct FreeloidApp {
     synthv_import_started: Option<Instant>,
     synthv_import_result: Option<Result<PathBuf, String>>,
     synthv_import_progress: f32,
+    v4_import: Option<Receiver<V4ImportMessage>>,
+    v4_import_result: Option<Result<PathBuf, String>>,
+    v4_import_progress: f32,
+    v4_import_bytes: Option<(u64, u64)>,
+    v4_import_eta: Option<Duration>,
+    v4_import_eta_tracker: ProgressEta,
     v6_import: Option<Receiver<V6ImportMessage>>,
     v6_import_started: Option<Instant>,
     v6_import_result: Option<Result<PathBuf, String>>,
@@ -237,12 +305,16 @@ struct FreeloidApp {
     voicebank_import_progress: (f32, String),
     utau_logo: Option<egui::TextureHandle>,
     synthv_logo: Option<egui::TextureHandle>,
+    vocaloid4_logo: Option<egui::TextureHandle>,
     vocaloid6_logo: Option<egui::TextureHandle>,
     vocaloid7_logo: Option<egui::TextureHandle>,
     fallback_logo: Option<egui::TextureHandle>,
     synthv_banks: Vec<SynthVBank>,
     synthv_banks_scanned: bool,
     synthv_bank_scan: Option<Receiver<Vec<SynthVBank>>>,
+    v4_banks: Vec<V4Bank>,
+    v4_banks_scanned: bool,
+    v4_bank_scan: Option<Receiver<Vec<V4Bank>>>,
     v6_banks: Vec<V6Bank>,
     v6_banks_scanned: bool,
     v6_bank_scan: Option<Receiver<Vec<V6Bank>>>,
@@ -282,6 +354,7 @@ struct FreeloidApp {
 }
 
 type SynthVBank = freeloid_engine_synthv::VoiceBank;
+type V4Bank = freeloid_engine_v4::VoiceBank;
 type V6Bank = freeloid_engine_v6::VoiceBank;
 type V7Bank = freeloid_engine_v7::VoiceBank;
 
@@ -297,6 +370,10 @@ fn bank_install_time(path: &Path) -> std::time::SystemTime {
 }
 
 fn sort_synthv_banks(banks: &mut [SynthVBank]) {
+    banks.sort_by_key(|bank| bank_install_time(&bank.root));
+}
+
+fn sort_v4_banks(banks: &mut [V4Bank]) {
     banks.sort_by_key(|bank| bank_install_time(&bank.root));
 }
 
@@ -348,6 +425,11 @@ enum SynthVRenderMessage {
 }
 
 enum SynthVImportMessage {
+    Finished(Result<PathBuf, String>),
+}
+
+enum V4ImportMessage {
+    Progress { completed: u64, total: u64 },
     Finished(Result<PathBuf, String>),
 }
 
@@ -447,6 +529,12 @@ impl Default for FreeloidApp {
             synthv_import_started: None,
             synthv_import_result: None,
             synthv_import_progress: 0.,
+            v4_import: None,
+            v4_import_result: None,
+            v4_import_progress: 0.,
+            v4_import_bytes: None,
+            v4_import_eta: None,
+            v4_import_eta_tracker: ProgressEta::default(),
             v6_import: None,
             v6_import_started: None,
             v6_import_result: None,
@@ -473,12 +561,16 @@ impl Default for FreeloidApp {
             voicebank_import_progress: (0., String::new()),
             utau_logo: None,
             synthv_logo: None,
+            vocaloid4_logo: None,
             vocaloid6_logo: None,
             vocaloid7_logo: None,
             fallback_logo: None,
             synthv_banks: Vec::new(),
             synthv_banks_scanned: false,
             synthv_bank_scan: None,
+            v4_banks: Vec::new(),
+            v4_banks_scanned: false,
+            v4_bank_scan: None,
             v6_banks: Vec::new(),
             v6_banks_scanned: false,
             v6_bank_scan: None,
@@ -523,6 +615,9 @@ impl FreeloidApp {
             }
             Ok(engine::Backend::SynthV) if self.synthv_banks_scanned => {
                 self.resolve_project_synthv();
+            }
+            Ok(engine::Backend::V4) if self.v4_banks_scanned => {
+                self.resolve_project_v4();
             }
             Ok(engine::Backend::V6) if self.v6_banks_scanned => {
                 self.resolve_project_v6();
@@ -578,6 +673,14 @@ impl FreeloidApp {
             model::SYNTHV_ENGINE_ID => {
                 self.synthv_bank_scan = None;
                 self.synthv_banks_scanned = false;
+            }
+            model::V4_ENGINE_ID => {
+                self.v4_bank_scan = None;
+                self.v4_banks_scanned = false;
+                self.voicebank_images.clear();
+                self.voicebank_image_requests.clear();
+                self.voicebank_image_failures.clear();
+                self.voicebank_theme_colors.clear();
             }
             model::V6_ENGINE_ID => {
                 self.v6_bank_scan = None;
@@ -821,6 +924,125 @@ impl FreeloidApp {
         );
     }
 
+    fn select_catalog_voice(&mut self, selection: voice_catalog::CatalogSelection) {
+        let root = selection.root.clone();
+        let engine_id = selection.engine.clone();
+        let choice = match engine::backend(&engine_id) {
+            Ok(engine::Backend::Utau) => self
+                .voicebanks
+                .iter()
+                .find(|bank| bank.root == root)
+                .map(|bank| freeloid_engine_api::VoiceChoice {
+                    engine_id: engine_id.clone(),
+                    name: bank.info.name.clone(),
+                    root_path: bank.root.clone(),
+                    voice_path: bank.root.clone(),
+                    subtitle: bank.info.display_name().to_owned(),
+                    artwork_path: bank.info.image.as_ref().map(|image| {
+                        if image.is_absolute() {
+                            image.clone()
+                        } else {
+                            bank.root.join(image)
+                        }
+                    }),
+                    default_phonemizer: bank.info.default_phonemizer.clone(),
+                }),
+            Ok(engine::Backend::SynthV) => self
+                .synthv_banks
+                .iter()
+                .find(|bank| bank.root == root || bank.voice_path == root)
+                .map(|bank| freeloid_engine_api::VoiceChoice {
+                    engine_id: engine_id.clone(),
+                    name: bank.name.clone(),
+                    root_path: bank.root.clone(),
+                    voice_path: bank.voice_path.clone(),
+                    subtitle: tr!("picker.synthv_voice_model", "SynthV voice model"),
+                    artwork_path: bank.profile.clone().or(bank.portrait.clone()),
+                    default_phonemizer: None,
+                }),
+            Ok(engine::Backend::V4) => self
+                .v4_banks
+                .iter()
+                .find(|bank| bank.root == root || bank.voice_path == root)
+                .map(|bank| freeloid_engine_api::VoiceChoice {
+                    engine_id: engine_id.clone(),
+                    name: bank.name.clone(),
+                    root_path: bank.root.clone(),
+                    voice_path: bank.voice_path.clone(),
+                    subtitle: tr!("picker.v4_voicebank", "VOCALOID4 voicebank"),
+                    artwork_path: bank.profile.clone().or(bank.portrait.clone()),
+                    default_phonemizer: None,
+                }),
+            Ok(engine::Backend::V6) => self
+                .v6_banks
+                .iter()
+                .find(|bank| bank.root == root || bank.voice_path == root)
+                .map(|bank| freeloid_engine_api::VoiceChoice {
+                    engine_id: engine_id.clone(),
+                    name: bank.name.clone(),
+                    root_path: bank.root.clone(),
+                    voice_path: bank.voice_path.clone(),
+                    subtitle: tr!("picker.v6_voicebank", "VOCALOID6 voicebank"),
+                    artwork_path: bank.profile.clone().or(bank.portrait.clone()),
+                    default_phonemizer: None,
+                }),
+            Ok(engine::Backend::V7) => self
+                .v7_banks
+                .iter()
+                .find(|bank| bank.root == root || bank.voice_path == root)
+                .map(|bank| freeloid_engine_api::VoiceChoice {
+                    engine_id: engine_id.clone(),
+                    name: bank.name.clone(),
+                    root_path: bank.root.clone(),
+                    voice_path: bank.voice_path.clone(),
+                    subtitle: tr!("picker.v7_voicebank", "VOCALOID7 voicebank"),
+                    artwork_path: bank.profile.clone().or(bank.portrait.clone()),
+                    default_phonemizer: None,
+                }),
+            Err(_) => None,
+        }
+        .or_else(|| {
+            let scan = engine::scan_voice_choices(&engine_id, &self.voicebank_dir(), &mut |_| {}).ok()?;
+            scan.voices
+                .into_iter()
+                .find(|voice| voice.root_path == root || voice.voice_path == root)
+        });
+        let Some(voice) = choice else {
+            self.status = tr!(
+                "catalog.select_missing",
+                "Installed voicebank could not be found"
+            );
+            return;
+        };
+        self.new_track_engine_id = voice.engine_id.clone();
+        self.last_selected_engine_id = voice.engine_id.clone();
+        self.engine_picker_notice = None;
+        let selected_track = self.singer_target_track.unwrap_or(self.selected_track);
+        let Some(track) = self.project.tracks.get(selected_track) else {
+            self.status = tr!("app.track_unavailable", "Track is not available");
+            return;
+        };
+        if !track.audio_parts.is_empty() {
+            self.status = tr!(
+                "app.audio_no_voice",
+                "Audio tracks cannot have a voice assigned"
+            );
+            return;
+        }
+        self.assign_voice_to_tracks(
+            std::iter::once(selected_track),
+            &voice.engine_id,
+            &voice.voice_path.to_string_lossy(),
+            &voice.name,
+            voice.default_phonemizer.as_deref(),
+        );
+        self.status = tr!(
+            "app.assigned_selected_track",
+            "Assigned {voice} to the selected track",
+            voice = voice.name
+        );
+    }
+
     fn apply_voice_choice(&mut self, voice: &freeloid_engine_api::VoiceChoice) {
         let Some(engine) = engine::find(&voice.engine_id) else {
             self.status = tr!(
@@ -837,9 +1059,9 @@ impl FreeloidApp {
         };
         if !track.audio_parts.is_empty() {
             self.status = tr!(
-            "app.audio_no_voice",
-            "Audio tracks cannot have a voice assigned"
-        );
+                "app.audio_no_voice",
+                "Audio tracks cannot have a voice assigned"
+            );
             return;
         }
         let targets = if self.assign_singer_to_all_tracks {
@@ -975,10 +1197,7 @@ impl FreeloidApp {
                 .as_ref()
                 .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed))
             {
-                self.status = tr!(
-                    "app.stopping_render",
-                    "Stopping outdated voice render…"
-                );
+                self.status = tr!("app.stopping_render", "Stopping outdated voice render…");
                 return;
             }
             self.start_audio_playback();
@@ -986,7 +1205,10 @@ impl FreeloidApp {
         } else if self.project.tracks.iter().any(|track| {
             matches!(
                 engine::backend(&track.engine_id),
-                Ok(engine::Backend::SynthV | engine::Backend::V6 | engine::Backend::V7)
+                Ok(engine::Backend::SynthV
+                    | engine::Backend::V4
+                    | engine::Backend::V6
+                    | engine::Backend::V7)
             ) && track.voicebank_path.is_some()
         }) {
             let project = self.project.clone();
@@ -1008,7 +1230,12 @@ impl FreeloidApp {
                 }
                 let result = render_thread
                     .join()
-                    .map_err(|_| tr!("app.voice_render_worker_panicked", "Voice render worker panicked"))
+                    .map_err(|_| {
+                        tr!(
+                            "app.voice_render_worker_panicked",
+                            "Voice render worker panicked"
+                        )
+                    })
                     .and_then(|result| result);
                 let _ = sender.send(SynthVRenderMessage::Finished(result, signature));
             });
@@ -1046,15 +1273,9 @@ impl FreeloidApp {
                     )
                 } else {
                     let detail = if report.failed_samples > 0 {
-                        let first_error = report
-                            .sample_errors
-                            .first()
-                            .cloned()
-                            .unwrap_or_else(|| {
-                                tr!(
-                                    "app.check_voicebank_wavs",
-                                    "check the voicebank WAV files"
-                                )
+                        let first_error =
+                            report.sample_errors.first().cloned().unwrap_or_else(|| {
+                                tr!("app.check_voicebank_wavs", "check the voicebank WAV files")
                             });
                         tr!(
                             "app.sample_read_errors",
@@ -1262,4 +1483,3 @@ fn main() -> eframe::Result<()> {
     }
     result
 }
-

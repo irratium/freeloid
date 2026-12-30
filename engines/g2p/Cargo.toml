@@ -8,3 +8,7 @@ description = "Shared English G2P model and language auto-detection for Freeloid
 [dependencies]
 anyhow = "1"
 tract-onnx = { version = "0.23.11", default-features = false }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
+
+[build-dependencies]
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz", "encoder"] }

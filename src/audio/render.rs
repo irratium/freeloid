@@ -108,6 +108,125 @@ pub(super) fn prepare_utau_phrase_voices(
     Ok(voices)
 }
 
+struct SynthVPrefetch {
+    samples: Arc<[f32]>,
+    start_seconds: f64,
+    sample_rate: u32,
+}
+
+struct SynthVTask<'a> {
+    track_index: usize,
+    part_index: usize,
+    project: &'a Project,
+    track: &'a crate::model::Track,
+    part: &'a crate::model::VoicePart,
+    engine: Result<Arc<freeloid_engine_synthv::SynthEngine>, String>,
+    options: freeloid_engine_synthv::RenderOptions,
+}
+
+fn prefetch_synthv_parts(
+    project: &Project,
+) -> Result<HashMap<(usize, usize), Result<SynthVPrefetch, String>>, String> {
+    let mut engines: HashMap<&str, Result<Arc<freeloid_engine_synthv::SynthEngine>, String>> =
+        HashMap::new();
+    let mut tasks = Vec::new();
+    for (track_index, track) in project.tracks.iter().enumerate() {
+        if crate::engine::backend(&track.engine_id)? != crate::engine::Backend::SynthV {
+            continue;
+        }
+        let Some(path) = track.voicebank_path.as_deref() else {
+            continue;
+        };
+        let non_empty_parts: Vec<(usize, &crate::model::VoicePart)> = track
+            .voice_parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| !part.notes.is_empty())
+            .collect();
+        if non_empty_parts.is_empty() {
+            continue;
+        }
+        let engine = engines
+            .entry(path)
+            .or_insert_with(|| load_synthv_engine(Path::new(path)))
+            .clone();
+        let options = synthv_render_options(track);
+        for (part_index, part) in non_empty_parts {
+            tasks.push(SynthVTask {
+                track_index,
+                part_index,
+                project,
+                track,
+                part,
+                engine: engine.clone(),
+                options: options.clone(),
+            });
+        }
+    }
+    if tasks.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let workers = std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(4)
+        .clamp(1, 8)
+        .min(tasks.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let merged = std::thread::scope(
+        |scope| -> Result<Vec<(usize, Result<SynthVPrefetch, String>)>, String> {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let tasks = &tasks;
+                    let next = &next;
+                    scope.spawn(move || {
+                        let mut output = Vec::new();
+                        loop {
+                            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(task) = tasks.get(index) else {
+                                break;
+                            };
+                            let result = (|| -> Result<SynthVPrefetch, String> {
+                                let engine = task.engine.as_ref().map_err(Clone::clone)?;
+                                let prepared = synthv_prepare_part(
+                                    engine,
+                                    task.project,
+                                    task.track,
+                                    task.part,
+                                )?;
+                                let rendered = engine
+                                    .render_prepared(&prepared, &task.options)
+                                    .map_err(|error| format!("{error:#}"))?;
+                                Ok(SynthVPrefetch {
+                                    samples: rendered.samples,
+                                    start_seconds: rendered.start_seconds,
+                                    sample_rate: rendered.sample_rate,
+                                })
+                            })();
+                            output.push((index, result));
+                        }
+                        output
+                    })
+                })
+                .collect();
+            let mut merged = Vec::new();
+            for handle in handles {
+                merged.extend(
+                    handle
+                        .join()
+                        .map_err(|_| "SynthV track renderer panicked".to_owned())?,
+                );
+            }
+            Ok(merged)
+        },
+    )?;
+    let mut results = HashMap::new();
+    for (index, result) in merged {
+        let task = &tasks[index];
+        results.insert((task.track_index, task.part_index), result);
+    }
+    Ok(results)
+}
+
 fn prepare_voices_with_selection(
     project: &Project,
     sample_rate: u32,
@@ -136,7 +255,11 @@ fn prepare_voices_with_selection(
             .unwrap_or(0);
     }
     let mut report = PreviewReport::default();
-    let mut pitch_seeds = freeloid_engine_synthv::PhraseSeedCursor::default();
+    let mut prefetched_synthv = if render_synthv && selection.is_none() {
+        prefetch_synthv_parts(project)?
+    } else {
+        HashMap::new()
+    };
     for (track_index, track) in project.tracks.iter().enumerate() {
         if selection
             .as_ref()
@@ -203,57 +326,54 @@ fn prepare_voices_with_selection(
                     continue;
                 };
                 let model_path = PathBuf::from(path);
-                let engine = load_synthv_engine(&model_path)?;
-                for part in &track.voice_parts {
-                    for range in synthv_phrase_ranges(&part.notes, part.position, &axis) {
-                        let phrase_pitch_seed = freeloid_engine_synthv::phrase_pitch_seed(
-                            track.engine_settings.synthv_pitch_seed,
-                            pitch_seeds.next_seed(),
-                        );
-                        let phrase_notes = &part.notes[range.clone()];
-                        let prepared = synthv_prepare_phrase(
-                            phrase_notes,
-                            &part.notes[..range.start],
-                            part.position,
-                            &axis,
-                            engine.phoneme_sets(),
-                            track.engine_settings.synthv_language.as_deref(),
-                            Some(&track.phonemizer),
-                        )?;
-                        let request = prepared.notes;
-                        let samples = if render_synthv {
-                            engine
-                                .render_phrase_cached(
-                                    &request,
-                                    true,
-                                    track.engine_settings.synthv_seed,
-                                    phrase_pitch_seed,
-                                )
-                                .map_err(|error| error.to_string())?
-                                .samples
-                        } else if let Some(samples) = engine
-                            .cached_phrase(
-                                &request,
-                                true,
-                                track.engine_settings.synthv_seed,
-                                phrase_pitch_seed,
-                            )
-                            .map_err(|error| error.to_string())?
-                        {
-                            samples
-                        } else {
+                let engine = if render_synthv {
+                    None
+                } else {
+                    Some(load_synthv_engine(&model_path)?)
+                };
+                let options = synthv_render_options(track);
+                for (part_index, part) in track.voice_parts.iter().enumerate() {
+                    if part.notes.is_empty() {
+                        continue;
+                    }
+                    let (samples, start_seconds, rendered_sample_rate) = if render_synthv {
+                        let rendered = prefetched_synthv
+                            .remove(&(track_index, part_index))
+                            .ok_or_else(|| "missing prefetched SynthV part".to_owned())??;
+                        (
+                            rendered.samples,
+                            rendered.start_seconds,
+                            rendered.sample_rate,
+                        )
+                    } else {
+                        let engine = engine
+                            .as_ref()
+                            .ok_or_else(|| "missing SynthV engine".to_owned())?;
+                        let prepared = synthv_prepare_part(engine, project, track, part)?;
+                        let Some(rendered) = engine
+                            .cached_prepared(&prepared, &options)
+                            .map_err(|error| format!("{error:#}"))?
+                        else {
                             continue;
                         };
-                        let ratio = engine.sample_rate() as f64 / sample_rate as f64;
-                        let start_tick = part.position.saturating_add(phrase_notes[0].position);
-                        let origin = freeloid_engine_synthv::phrase_audio_origin(
-                            axis.ms(start_tick as f64),
-                            sample_rate,
-                            engine.sample_rate(),
-                        );
-                        let start_frame = origin.output_start_frame;
-                        let sample_offset = origin.source_offset_frames;
-                        let samples = &samples[sample_offset.min(samples.len())..];
+                        (
+                            rendered.samples,
+                            rendered.start_seconds,
+                            rendered.sample_rate,
+                        )
+                    };
+                    let slices = synthv_phrase_slices(
+                        part,
+                        &axis,
+                        start_seconds,
+                        rendered_sample_rate,
+                        samples.len(),
+                    );
+                    let ratio = rendered_sample_rate as f64 / sample_rate as f64;
+                    for slice in slices {
+                        let samples = samples[slice.range.clone()].to_vec();
+                        let start_frame =
+                            (slice.start_seconds * sample_rate as f64).round().max(0.0) as u64;
                         let duration_frames = (samples.len() as f64 / ratio).round() as u64;
                         let voice_end_frame = start_frame.saturating_add(duration_frames);
                         if voice_end_frame > start_frame {
@@ -265,13 +385,13 @@ fn prepare_voices_with_selection(
                                     .map(|sample| [sample, sample])
                                     .collect::<Vec<_>>()
                                     .into(),
-                                sample_rate: engine.sample_rate(),
+                                sample_rate: rendered_sample_rate,
                                 fade_in_frames: 0,
                                 fade_out_frames: 0,
                             };
                             let pan = track.pan.clamp(-1., 1.);
                             voices.push(Voice {
-                                synthv_phrase_id: Some(phrase_notes[0].id),
+                                synthv_phrase_id: Some(slice.phrase_id),
                                 start_frame,
                                 end_frame: voice_end_frame,
                                 frequency: 0.,
@@ -296,6 +416,86 @@ fn prepare_voices_with_selection(
                         }
                         on_phrase();
                     }
+                }
+                continue;
+            }
+            crate::engine::Backend::V4 => {
+                if selection.is_some() {
+                    continue;
+                }
+                let Some(path) = track.voicebank_path.as_deref() else {
+                    continue;
+                };
+                let model_path = PathBuf::from(path);
+                let engine = load_v4_engine(&model_path)?;
+                let language = track.engine_settings.v4_language.as_deref();
+                let tick_map =
+                    v4_tick_map(project, track.engine_settings.v4_resolution.unwrap_or(480));
+                let part = v4_merged_part(track);
+                if part.notes.is_empty() {
+                    continue;
+                }
+                let prepared =
+                    v4_prepare_phrase(&engine, &tick_map, &part, &part.notes, &[], language)?;
+                let samples = if render_synthv {
+                    engine
+                        .render_prepared_phrase_cached(&prepared)
+                        .map_err(|error| format!("{error:#}"))?
+                        .samples
+                } else if let Some(samples) = engine
+                    .cached_prepared_phrase(&prepared)
+                    .map_err(|error| format!("{error:#}"))?
+                {
+                    samples
+                } else {
+                    continue;
+                };
+                let engine_rate = engine.sample_rate();
+                let ratio = engine_rate as f64 / sample_rate as f64;
+                let full_duration_frames = (samples.len() as f64 / ratio).round() as u64;
+                let boundaries = v4_phrase_boundaries(&part, &tick_map, engine_rate);
+                let slices = v4_slice_pcm(
+                    &samples,
+                    &boundaries,
+                    engine_rate,
+                    sample_rate,
+                    full_duration_frames,
+                );
+                let pan = track.pan.clamp(-1., 1.);
+                for slice in slices {
+                    if slice.end_frame > slice.start_frame {
+                        end_frame = end_frame.max(slice.end_frame);
+                        let audio = AudioClip {
+                            samples: slice.samples,
+                            sample_rate,
+                            fade_in_frames: 0,
+                            fade_out_frames: 0,
+                        };
+                        voices.push(Voice {
+                            synthv_phrase_id: Some(slice.phrase_id),
+                            start_frame: slice.start_frame,
+                            end_frame: slice.end_frame,
+                            frequency: 0.,
+                            phase: 0.,
+                            table: None,
+                            sample: None,
+                            audio: Some(audio),
+                            fade_in_frames: 0,
+                            fade_out_frames: 0,
+                            envelope: Vec::new(),
+                            sample_rate_ratio: 1.0,
+                            volume: track.volume.max(0.),
+                            left_gain: (1. - pan).min(1.),
+                            right_gain: (1. + pan).min(1.),
+                            pitch_curve: Vec::new(),
+                            dynamics: Vec::new(),
+                            region: 0..0,
+                            note_modulations: Vec::new(),
+                            note_start_offset: 0,
+                            track_mix: track_mix.clone(),
+                        });
+                    }
+                    on_phrase();
                 }
                 continue;
             }
@@ -397,7 +597,11 @@ fn prepare_voices_with_selection(
                     continue;
                 };
                 let model_path = PathBuf::from(path);
-                let engine = load_v7_engine(&model_path, v7_track_speaker(track), v7_track_voice_type(track))?;
+                let engine = load_v7_engine(
+                    &model_path,
+                    v7_track_speaker(track),
+                    v7_track_voice_type(track),
+                )?;
                 let language = track.engine_settings.v7_language.as_deref();
                 for part in &track.voice_parts {
                     for range in v7_phrase_ranges(&part.notes, part.position, &axis) {

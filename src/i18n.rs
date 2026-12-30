@@ -527,8 +527,7 @@ mod tests {
             let missing = keys
                 .iter()
                 .filter(|key| {
-                    !entries.contains_key(*key)
-                        && !entries.contains_key(&format!("{key}.other"))
+                    !entries.contains_key(*key) && !entries.contains_key(&format!("{key}.other"))
                 })
                 .cloned()
                 .collect::<Vec<_>>();

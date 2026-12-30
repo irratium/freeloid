@@ -1,4 +1,6 @@
-use crate::model::{SYNTHV_ENGINE_ID, Track, UTAU_ENGINE_ID, V6_ENGINE_ID, V7_ENGINE_ID};
+use crate::model::{
+    SYNTHV_ENGINE_ID, Track, UTAU_ENGINE_ID, V4_ENGINE_ID, V6_ENGINE_ID, V7_ENGINE_ID,
+};
 use crate::tr;
 use freeloid_engine_api::{
     EngineSetting, EngineSettingValue, EngineSettingsContext, EngineVoiceSettings,
@@ -26,6 +28,7 @@ pub type VoiceSettingsProvider = fn(&std::path::Path) -> Result<EngineVoiceSetti
 pub enum Backend {
     Utau,
     SynthV,
+    V4,
     V6,
     V7,
 }
@@ -153,6 +156,15 @@ pub const ENGINES: &[EngineDescriptor] = &[
             track.voice_color = None;
             track.engine_settings.synthv_language = None;
             track.engine_settings.synthv_style_weights.clear();
+            track.engine_settings.synthv_model_identity = None;
+            track.engine_settings.synthv_speaker = None;
+            track.engine_settings.synthv_loudness = 0.0;
+            track.engine_settings.synthv_tension = 0.0;
+            track.engine_settings.synthv_breathiness = 0.0;
+            track.engine_settings.synthv_gender = 0.0;
+            track.engine_settings.synthv_tone_shift = 0.0;
+            track.engine_settings.synthv_pitch_shift = 0.0;
+            track.engine_settings.synthv_key_shift = 0.0;
         },
         clear_voice: |track| {
             track.voicebank_path = None;
@@ -161,6 +173,16 @@ pub const ENGINES: &[EngineDescriptor] = &[
             track.singer_name = None;
             track.voice_color = None;
             track.engine_settings.synthv_language = None;
+            track.engine_settings.synthv_style_weights.clear();
+            track.engine_settings.synthv_model_identity = None;
+            track.engine_settings.synthv_speaker = None;
+            track.engine_settings.synthv_loudness = 0.0;
+            track.engine_settings.synthv_tension = 0.0;
+            track.engine_settings.synthv_breathiness = 0.0;
+            track.engine_settings.synthv_gender = 0.0;
+            track.engine_settings.synthv_tone_shift = 0.0;
+            track.engine_settings.synthv_pitch_shift = 0.0;
+            track.engine_settings.synthv_key_shift = 0.0;
         },
         describe_settings: describe_synthv_settings,
         apply_setting: apply_synthv_setting,
@@ -174,6 +196,46 @@ pub const ENGINES: &[EngineDescriptor] = &[
             vec![PhonemizerDescriptor {
                 id: "synthv-phones",
                 name: "SynthV phone input",
+            }]
+        },
+    },
+    EngineDescriptor {
+        id: V4_ENGINE_ID,
+        name: "VOCALOID4",
+        backend: Backend::V4,
+        capabilities: EngineCapabilities {
+            keyboard_preview_requires_scanned_voicebank: false,
+        },
+        keyboard_preview: Some(freeloid_engine_v4::render_keyboard_preview),
+        preview_lyric_is_english: None,
+        assign_voice: |track, assignment| {
+            track.voicebank_path = Some(assignment.path.to_owned());
+            track.voicebank_name = Some(assignment.name.to_owned());
+            track.singer_name = Some(assignment.name.to_owned());
+            track.singer_id = Some(assignment.name.to_owned());
+            track.voice_color = None;
+            track.engine_settings.v4_language = None;
+        },
+        clear_voice: |track| {
+            track.voicebank_path = None;
+            track.voicebank_name = None;
+            track.singer_id = None;
+            track.singer_name = None;
+            track.voice_color = None;
+            track.engine_settings.v4_language = None;
+        },
+        describe_settings: describe_v4_settings,
+        apply_setting: apply_v4_setting,
+        replace_unassigned_track: crate::is_unassigned_voice_track,
+        voice_provider: freeloid_engine_api::VoiceProvider {
+            scan: freeloid_engine_v4::scan_voice_choices,
+            install: freeloid_engine_v4::install_voice_choice,
+        },
+        voice_settings: Some(v4_voice_settings_adapter),
+        phonemizers: || {
+            vec![PhonemizerDescriptor {
+                id: "v4-lyrics",
+                name: "VOCALOID4 lyrics",
             }]
         },
     },
@@ -273,6 +335,14 @@ fn synthv_track_settings(track: &Track) -> freeloid_engine_synthv::TrackSettings
         acoustic_seed: settings.synthv_seed,
         pitch_seed: settings.synthv_pitch_seed,
         model_identity: settings.synthv_model_identity.clone(),
+        speaker: settings.synthv_speaker.clone(),
+        loudness: settings.synthv_loudness,
+        tension: settings.synthv_tension,
+        breathiness: settings.synthv_breathiness,
+        gender: settings.synthv_gender,
+        tone_shift: settings.synthv_tone_shift,
+        pitch_shift: settings.synthv_pitch_shift,
+        key_shift: settings.synthv_key_shift,
     }
 }
 
@@ -282,6 +352,14 @@ fn write_synthv_track_settings(track: &mut Track, settings: freeloid_engine_synt
     track.engine_settings.synthv_seed = settings.acoustic_seed;
     track.engine_settings.synthv_pitch_seed = settings.pitch_seed;
     track.engine_settings.synthv_model_identity = settings.model_identity;
+    track.engine_settings.synthv_speaker = settings.speaker;
+    track.engine_settings.synthv_loudness = settings.loudness;
+    track.engine_settings.synthv_tension = settings.tension;
+    track.engine_settings.synthv_breathiness = settings.breathiness;
+    track.engine_settings.synthv_gender = settings.gender;
+    track.engine_settings.synthv_tone_shift = settings.tone_shift;
+    track.engine_settings.synthv_pitch_shift = settings.pitch_shift;
+    track.engine_settings.synthv_key_shift = settings.key_shift;
 }
 
 fn describe_synthv_settings(track: &Track, context: &EngineSettingsContext) -> Vec<EngineSetting> {
@@ -302,10 +380,37 @@ fn synthv_voice_settings_adapter(path: &std::path::Path) -> Result<EngineVoiceSe
         .map(|settings| EngineVoiceSettings {
             languages: settings.languages,
             styles: settings.styles,
-            voices: Vec::new(),
+            voices: settings.voices,
             model_version: settings.model_version,
         })
         .map_err(|error| format!("{error:#}"))
+}
+
+fn v4_voice_settings_adapter(path: &std::path::Path) -> Result<EngineVoiceSettings, String> {
+    freeloid_engine_v4::voice_settings(path).map_err(|error| format!("{error:#}"))
+}
+
+fn v4_track_settings(track: &Track) -> freeloid_engine_v4::TrackSettings {
+    freeloid_engine_v4::TrackSettings {
+        language: track.engine_settings.v4_language.clone(),
+    }
+}
+
+fn write_v4_track_settings(track: &mut Track, settings: freeloid_engine_v4::TrackSettings) {
+    track.engine_settings.v4_language = settings.language;
+}
+
+fn describe_v4_settings(track: &Track, context: &EngineSettingsContext) -> Vec<EngineSetting> {
+    freeloid_engine_v4::describe_track_settings(&v4_track_settings(track), context)
+}
+
+fn apply_v4_setting(track: &mut Track, id: &str, value: EngineSettingValue) -> bool {
+    let mut settings = v4_track_settings(track);
+    if !freeloid_engine_v4::apply_track_setting(&mut settings, id, value) {
+        return false;
+    }
+    write_v4_track_settings(track, settings);
+    true
 }
 
 fn v6_voice_settings_adapter(path: &std::path::Path) -> Result<EngineVoiceSettings, String> {
@@ -381,13 +486,13 @@ pub fn find(id: &str) -> Option<&'static EngineDescriptor> {
 }
 
 pub fn backend(id: &str) -> Result<Backend, String> {
-    find(id)
-        .map(|engine| engine.backend)
-        .ok_or_else(|| tr!(
+    find(id).map(|engine| engine.backend).ok_or_else(|| {
+        tr!(
             "app.engine_not_installed",
             "Voice engine is not installed: {id}",
             id = id
-        ))
+        )
+    })
 }
 
 pub fn preview_lyric_is_english(engine_id: &str, language: Option<&str>, lyrics: &[&str]) -> bool {
@@ -397,12 +502,13 @@ pub fn preview_lyric_is_english(engine_id: &str, language: Option<&str>, lyrics:
 }
 
 pub fn assign_voice(track: &mut Track, assignment: VoiceAssignment<'_>) -> Result<(), String> {
-    let engine = find(&track.engine_id)
-        .ok_or_else(|| tr!(
+    let engine = find(&track.engine_id).ok_or_else(|| {
+        tr!(
             "app.engine_not_installed",
             "Voice engine is not installed: {engine_id}",
             engine_id = track.engine_id
-        ))?;
+        )
+    })?;
     (engine.assign_voice)(track, assignment);
     Ok(())
 }
@@ -442,12 +548,13 @@ pub fn scan_voice_choices(
     root: &std::path::Path,
     progress: &mut freeloid_engine_api::VoiceProviderProgressCallback,
 ) -> Result<freeloid_engine_api::VoiceProviderScan, String> {
-    let engine =
-        find(engine_id).ok_or_else(|| tr!(
+    let engine = find(engine_id).ok_or_else(|| {
+        tr!(
             "app.engine_not_installed",
             "Voice engine is not installed: {engine_id}",
             engine_id = engine_id
-        ))?;
+        )
+    })?;
     (engine.voice_provider.scan)(root, progress)
 }
 
@@ -457,12 +564,13 @@ pub fn install_voice_choice(
     destination: &std::path::Path,
     progress: &mut freeloid_engine_api::VoiceProviderProgressCallback,
 ) -> Result<freeloid_engine_api::VoiceProviderInstall, String> {
-    let engine =
-        find(engine_id).ok_or_else(|| tr!(
+    let engine = find(engine_id).ok_or_else(|| {
+        tr!(
             "app.engine_not_installed",
             "Voice engine is not installed: {engine_id}",
             engine_id = engine_id
-        ))?;
+        )
+    })?;
     (engine.voice_provider.install)(archive, destination, progress)
 }
 
@@ -470,28 +578,31 @@ pub fn voice_settings(
     engine_id: &str,
     path: &std::path::Path,
 ) -> Result<EngineVoiceSettings, String> {
-    let engine =
-        find(engine_id).ok_or_else(|| tr!(
+    let engine = find(engine_id).ok_or_else(|| {
+        tr!(
             "app.engine_not_installed",
             "Voice engine is not installed: {engine_id}",
             engine_id = engine_id
-        ))?;
-    let provider = engine
-        .voice_settings
-        .ok_or_else(|| tr!(
+        )
+    })?;
+    let provider = engine.voice_settings.ok_or_else(|| {
+        tr!(
             "engine.no_voice_settings",
             "{engine} does not expose voice settings",
             engine = engine.name
-        ))?;
+        )
+    })?;
     provider(path)
 }
 
 pub fn select(track: &mut Track, id: &str) -> Result<(), String> {
-    let engine = find(id).ok_or_else(|| tr!(
+    let engine = find(id).ok_or_else(|| {
+        tr!(
             "app.engine_not_installed",
             "Voice engine is not installed: {id}",
             id = id
-        ))?;
+        )
+    })?;
     if track.engine_id == id {
         return Ok(());
     }
@@ -506,9 +617,14 @@ pub fn select(track: &mut Track, id: &str) -> Result<(), String> {
     track.singer_id = None;
     track.singer_name = None;
     track.voice_color = None;
+    let v4_resolution = track.engine_settings.v4_resolution;
     track.engine_settings = crate::model::EngineSettings::default();
+    if id == V4_ENGINE_ID {
+        track.engine_settings.v4_resolution = v4_resolution;
+    }
     track.expression_descriptors.clear();
     let preserve_language_overrides = id == SYNTHV_ENGINE_ID;
+    let preserve_v4_settings = id == V4_ENGINE_ID;
     for note in track
         .voice_parts
         .iter_mut()
@@ -517,10 +633,22 @@ pub fn select(track: &mut Track, id: &str) -> Result<(), String> {
         let device_settings = &mut note.engine_settings;
         let language_override = device_settings.synthv_language_override.take();
         let phoneset_override = device_settings.synthv_phoneset_override.take();
+        let v4_phonemes = device_settings.v4_phonemes.take();
+        let v4_velocity = device_settings.v4_velocity.take();
+        let v4_style = std::mem::take(&mut device_settings.v4_style);
+        let v4_vib_dep = std::mem::take(&mut device_settings.v4_vib_dep);
+        let v4_vib_rate = std::mem::take(&mut device_settings.v4_vib_rate);
         *device_settings = crate::model::SynthVNoteSettings::default();
         if preserve_language_overrides {
             device_settings.synthv_language_override = language_override;
             device_settings.synthv_phoneset_override = phoneset_override;
+        }
+        if preserve_v4_settings {
+            device_settings.v4_phonemes = v4_phonemes;
+            device_settings.v4_velocity = v4_velocity;
+            device_settings.v4_style = v4_style;
+            device_settings.v4_vib_dep = v4_vib_dep;
+            device_settings.v4_vib_rate = v4_vib_rate;
         }
         note.expressions.clear();
         note.phoneme_expressions.clear();
@@ -798,6 +926,46 @@ mod tests {
         let settings = &track.voice_parts[0].notes[0].engine_settings;
         assert_eq!(settings.synthv_language_override, None);
         assert_eq!(settings.synthv_phoneset_override, None);
+    }
+
+    #[test]
+    fn v4_settings_registry_describes_language_and_assigns_voice() {
+        assert!(find(V4_ENGINE_ID).is_some_and(|engine| {
+            engine.name == "VOCALOID4"
+                && engine.backend == Backend::V4
+                && !engine
+                    .capabilities
+                    .keyboard_preview_requires_scanned_voicebank
+                && engine.keyboard_preview.is_some()
+                && engine.voice_settings.is_some()
+        }));
+        let mut track = Track::new("Singer".into(), Vec::new());
+        select(&mut track, V4_ENGINE_ID).unwrap();
+        assert_eq!(track.phonemizer, "v4-lyrics");
+        let context = EngineSettingsContext {
+            languages: vec!["english".into()],
+            styles: Vec::new(),
+            voices: Vec::new(),
+            model_version: None,
+            scan_pending: false,
+        };
+        let settings = describe_settings(V4_ENGINE_ID, &track, &context);
+        assert!(settings.iter().any(|setting| setting.id == "v4.language"));
+        assert!(apply_setting(
+            &mut track,
+            "v4.language",
+            EngineSettingValue::Choice {
+                selected: Some("english".into()),
+                options: Vec::new(),
+            }
+        ));
+        assert_eq!(
+            track.engine_settings.v4_language.as_deref(),
+            Some("english")
+        );
+        clear_voice(&mut track);
+        assert_eq!(track.engine_settings.v4_language, None);
+        assert_eq!(track.voicebank_path, None);
     }
 
     #[test]

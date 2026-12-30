@@ -84,6 +84,40 @@ pub(super) fn save_cropped_bank_portrait(root: &Path, source: Option<&Path>) -> 
         })
 }
 
+pub(super) fn save_cropped_bank_icon(root: &Path, source: Option<&Path>) -> Result<(), String> {
+    let destination = root.join("freeloid-icon.png");
+    if destination.is_file() {
+        return Ok(());
+    }
+    let Some(source) = source.filter(|path| path.is_file()) else {
+        return Ok(());
+    };
+    let Some(image) = decode_image(source) else {
+        return Ok(());
+    };
+    let image = image.to_rgba8();
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    let side = width.min(height);
+    let x = (width - side) / 2;
+    let y = (height - side) / 2;
+    let cropped = image::imageops::crop_imm(&image, x, y, side, side).to_image();
+    let resized =
+        image::imageops::resize(&cropped, 256, 256, image::imageops::FilterType::Lanczos3);
+    resized
+        .save_with_format(&destination, image::ImageFormat::Png)
+        .map_err(|error| {
+            tr!(
+                "assets.save_portrait_failed",
+                "Could not save singer portrait {path}: {error}",
+                path = destination.display(),
+                error = error
+            )
+        })
+}
+
 pub(super) fn decode_image(path: &Path) -> Option<image::DynamicImage> {
     image::ImageReader::open(path)
         .ok()?
@@ -118,29 +152,23 @@ impl FreeloidApp {
         ctx: &egui::Context,
         bank_index: usize,
     ) -> Option<egui::TextureHandle> {
-        let paths = {
+        let (portrait_paths, profile) = {
             let bank = self.voicebanks.get(bank_index)?;
-            let mut paths = vec![bank.root.join("freeloid-portrait.png")];
-            paths.extend(
-                [bank.info.portrait.as_ref(), bank.info.image.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .map(|image| {
-                        if image.is_absolute() {
-                            image.clone()
-                        } else {
-                            bank.root.join(image)
-                        }
-                    }),
-            );
-            paths
-        };
-        for path in paths {
-            if let Some(texture) = self.texture_for_path(ctx, &path) {
-                return Some(texture);
+            let normalize = |image: &PathBuf| {
+                if image.is_absolute() {
+                    image.clone()
+                } else {
+                    bank.root.join(image)
+                }
+            };
+            let mut portrait_paths = vec![bank.root.join("freeloid-portrait.png")];
+            if let Some(portrait) = bank.info.portrait.as_ref() {
+                portrait_paths.push(normalize(portrait));
             }
-        }
-        None
+            let profile = bank.info.image.as_ref().map(normalize);
+            (portrait_paths, profile)
+        };
+        self.portrait_texture_with_fallback(ctx, &portrait_paths, profile.as_deref())
     }
 
     pub(super) fn texture_for_path(
@@ -282,6 +310,31 @@ impl FreeloidApp {
         }
     }
 
+    pub(super) fn preload_v4_portrait(&mut self, ctx: &egui::Context, path: &Path) {
+        let Some(paths) = self
+            .v4_banks
+            .iter()
+            .find(|bank| bank.voice_path == path || bank.root == path)
+            .map(|bank| {
+                [
+                    Some(bank.root.join("freeloid-portrait.png")),
+                    bank.portrait.clone(),
+                    bank.profile.clone(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+            })
+        else {
+            return;
+        };
+        for image in paths {
+            if self.load_texture_immediately(ctx, &image).is_some() {
+                break;
+            }
+        }
+    }
+
     pub(super) fn preload_v6_portrait(&mut self, ctx: &egui::Context, path: &Path) {
         let Some(paths) = self
             .v6_banks
@@ -361,6 +414,15 @@ impl FreeloidApp {
             })
             .and_then(|bank| bank.profile.clone())
             .or_else(|| {
+                self.v4_banks
+                    .iter()
+                    .find(|bank| {
+                        bank.voice_path.to_string_lossy() == voice_path
+                            || bank.root.to_string_lossy() == voice_path
+                    })
+                    .and_then(|bank| bank.profile.clone())
+            })
+            .or_else(|| {
                 self.v6_banks
                     .iter()
                     .find(|bank| {
@@ -418,6 +480,15 @@ impl FreeloidApp {
         )
     }
 
+    pub(super) fn vocaloid4_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        Self::load_cached_image_texture(
+            &mut self.vocaloid4_logo,
+            ctx,
+            "engine:vocaloid4",
+            include_bytes!("../assets/v4.png"),
+        )
+    }
+
     pub(super) fn vocaloid6_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         Self::load_cached_image_texture(
             &mut self.vocaloid6_logo,
@@ -457,6 +528,65 @@ impl FreeloidApp {
         self.texture_for_path(ctx, &path)
     }
 
+    pub(super) fn v4_bank_texture(
+        &mut self,
+        ctx: &egui::Context,
+        bank_index: usize,
+    ) -> Option<egui::TextureHandle> {
+        let bank = self.v4_banks.get(bank_index)?;
+        let icon = bank.root.join("freeloid-icon.png");
+        let path = if icon.is_file() {
+            icon
+        } else {
+            bank.profile.clone()?
+        };
+        self.load_texture_immediately(ctx, &path)
+            .or_else(|| self.texture_for_path(ctx, &path))
+    }
+
+    fn portrait_texture_with_fallback(
+        &mut self,
+        ctx: &egui::Context,
+        portrait_paths: &[PathBuf],
+        profile: Option<&Path>,
+    ) -> Option<egui::TextureHandle> {
+        let existing = portrait_paths
+            .iter()
+            .filter(|path| path.is_file())
+            .cloned()
+            .collect::<Vec<_>>();
+        if !existing.is_empty() {
+            for path in existing {
+                if self.voicebank_image_failures.contains(&path) {
+                    continue;
+                }
+                return self.texture_for_path(ctx, &path);
+            }
+            return None;
+        }
+        let profile = profile.filter(|path| path.is_file())?;
+        self.texture_for_path(ctx, profile)
+    }
+
+    pub(super) fn v4_portrait_texture(
+        &mut self,
+        ctx: &egui::Context,
+        path: &str,
+    ) -> Option<egui::TextureHandle> {
+        let bank = self.v4_banks.iter().find(|bank| {
+            bank.voice_path.to_string_lossy() == path || bank.root.to_string_lossy() == path
+        })?;
+        let portrait_paths = [
+            Some(bank.root.join("freeloid-portrait.png")),
+            bank.portrait.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        let profile = bank.profile.clone();
+        self.portrait_texture_with_fallback(ctx, &portrait_paths, profile.as_deref())
+    }
+
     pub(super) fn v6_bank_texture(
         &mut self,
         ctx: &egui::Context,
@@ -474,19 +604,15 @@ impl FreeloidApp {
         let bank = self.v6_banks.iter().find(|bank| {
             bank.voice_path.to_string_lossy() == path || bank.root.to_string_lossy() == path
         })?;
-        for image in [
+        let portrait_paths = [
             Some(bank.root.join("freeloid-portrait.png")),
             bank.portrait.clone(),
-            bank.profile.clone(),
         ]
         .into_iter()
         .flatten()
-        {
-            if let Some(texture) = self.texture_for_path(ctx, &image) {
-                return Some(texture);
-            }
-        }
-        None
+        .collect::<Vec<_>>();
+        let profile = bank.profile.clone();
+        self.portrait_texture_with_fallback(ctx, &portrait_paths, profile.as_deref())
     }
 
     pub(super) fn v7_bank_texture(
@@ -506,19 +632,15 @@ impl FreeloidApp {
         let bank = self.v7_banks.iter().find(|bank| {
             bank.voice_path.to_string_lossy() == path || bank.root.to_string_lossy() == path
         })?;
-        for image in [
+        let portrait_paths = [
             Some(bank.root.join("freeloid-portrait.png")),
             bank.portrait.clone(),
-            bank.profile.clone(),
         ]
         .into_iter()
         .flatten()
-        {
-            if let Some(texture) = self.texture_for_path(ctx, &image) {
-                return Some(texture);
-            }
-        }
-        None
+        .collect::<Vec<_>>();
+        let profile = bank.profile.clone();
+        self.portrait_texture_with_fallback(ctx, &portrait_paths, profile.as_deref())
     }
 
     pub(super) fn synthv_portrait_texture(
@@ -529,19 +651,15 @@ impl FreeloidApp {
         let bank = self.synthv_banks.iter().find(|bank| {
             bank.voice_path.to_string_lossy() == path || bank.root.to_string_lossy() == path
         })?;
-        for image in [
+        let portrait_paths = [
             Some(bank.root.join("freeloid-portrait.png")),
             bank.portrait.clone(),
-            bank.profile.clone(),
         ]
         .into_iter()
         .flatten()
-        {
-            if let Some(texture) = self.texture_for_path(ctx, &image) {
-                return Some(texture);
-            }
-        }
-        None
+        .collect::<Vec<_>>();
+        let profile = bank.profile.clone();
+        self.portrait_texture_with_fallback(ctx, &portrait_paths, profile.as_deref())
     }
 }
 

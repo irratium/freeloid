@@ -9,7 +9,7 @@ license = "MIT AND GPL-3.0-only"
 winit = "0.30"
 
 [workspace]
-members = ["engine-api", "engines/utau", "engines/synthv", "engines/v6", "engines/v7", "engines/g2p"]
+members = ["engine-api", "engines/utau", "engines/synthv", "engines/v4", "engines/v6", "engines/v7", "engines/g2p"]
 
 [dependencies]
 cpal = "0.16"
@@ -27,11 +27,16 @@ serde_yaml = "0.9"
 symphonia = { version = "0.6", features = ["all"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "4.6.1", default-features = false, features = ["deflate"] }
+freeloid-engine-v4 = { path = "engines/v4" }
 freeloid-engine-v6 = { path = "engines/v6" }
 freeloid-engine-v7 = { path = "engines/v7" }
 freeloid-engine-utau = { path = "engines/utau" }
 freeloid-engine-api = { path = "engine-api" }
 freeloid-engine-synthv = { path = "engines/synthv" }
+
+[dev-dependencies]
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz", "encoder"] }
+tar = { version = "0.4", default-features = false }
 
 [patch.crates-io]
 winit = { path = "vendor/winit" }

@@ -168,9 +168,7 @@ fn decode_symphonia(path: &Path, extension: &str) -> Result<DecodedAudio, String
         })?;
     let track = format
         .default_track(TrackType::Audio)
-        .ok_or_else(|| {
-            tr!("audio.no_audio_track", "Audio file contains no audio track")
-        })?;
+        .ok_or_else(|| tr!("audio.no_audio_track", "Audio file contains no audio track"))?;
     let track_id = track.id;
     let codec_params = track
         .codec_params

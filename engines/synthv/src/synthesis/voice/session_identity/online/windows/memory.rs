@@ -1,0 +1,88 @@
+use std::ffi::c_void;
+
+use zeroize::Zeroizing;
+
+use super::{Result, VoiceError, native::*};
+
+const MAXIMUM_FIELD_BYTES: usize = 256;
+const IDENTITY_POINTER_OFFSET: usize = 0x50;
+
+pub(super) fn session_field(process: &Handle, slot: usize) -> Result<Zeroizing<Vec<u8>>> {
+    let object = pointer(process, slot)?;
+    let field_pointer = object
+        .checked_add(IDENTITY_POINTER_OFFSET)
+        .ok_or_else(|| VoiceError::new("Original editor's model context address is invalid."))?;
+    let text = pointer(process, field_pointer)?;
+    // Allocate once: no reallocation or intermediate raw-field copies. This
+    // wrapper clears partial reads on every error path, including invalid UTF-8.
+    let mut field = Zeroizing::new(vec![0u8; MAXIMUM_FIELD_BYTES]);
+    for offset in 0..MAXIMUM_FIELD_BYTES {
+        let address = text
+            .checked_add(offset)
+            .ok_or_else(|| VoiceError::new("Original editor's model context address is invalid."))?;
+        read(process, address, &mut field[offset..offset + 1])?;
+        if field[offset] == 0 {
+            // A string can also change in-place without changing its pointer.
+            // Confirm the complete bounded value in a second zeroized buffer.
+            let mut confirmation = Zeroizing::new(vec![0u8; offset + 1]);
+            read(process, text, &mut confirmation)?;
+            if pointer(process, slot)? != object || pointer(process, field_pointer)? != text {
+                return Err(VoiceError::new(
+                    "Original editor's online session changed while being read. Try again.",
+                ));
+            }
+            if confirmation[..] != field[..offset + 1] {
+                return Err(VoiceError::new(
+                    "Original editor's online context changed while being read. Try again.",
+                ));
+            }
+            if offset == 0 {
+                return Err(VoiceError::new(
+                    "Original editor is not ready with an online model context. Sign in and load a voice first.",
+                ));
+            }
+            if std::str::from_utf8(&field[..offset]).is_err() {
+                return Err(VoiceError::new("Original editor's model context is not valid UTF-8."));
+            }
+            field.truncate(offset);
+            return Ok(field);
+        }
+    }
+    Err(VoiceError::new(
+        "Original editor's model context exceeded the safe read limit; import was stopped.",
+    ))
+}
+
+fn pointer(process: &Handle, address: usize) -> Result<usize> {
+    let mut bytes = [0; 8];
+    read(process, address, &mut bytes)?;
+    Ok(u64::from_le_bytes(bytes) as usize)
+}
+
+fn read(process: &Handle, address: usize, output: &mut [u8]) -> Result<()> {
+    if address < 0x10000
+        || address
+            .checked_add(output.len())
+            .is_none_or(|end| end >= 0x7fff_ffff_ffff)
+    {
+        return Err(VoiceError::new("Original editor's model context address is unavailable."));
+    }
+    let mut received = 0;
+    // SAFETY: ReadProcessMemory validates the remote range; output owns exactly
+    // output.len() writable bytes. The process handle grants read-only access.
+    let success = unsafe {
+        ReadProcessMemory(
+            process.0,
+            address as *const c_void,
+            output.as_mut_ptr().cast(),
+            output.len(),
+            &mut received,
+        )
+    };
+    if success == 0 || received != output.len() {
+        return Err(VoiceError::new(
+            "Could not read the full online model context from the original editor. Make sure the session is still running.",
+        ));
+    }
+    Ok(())
+}

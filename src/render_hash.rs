@@ -147,6 +147,23 @@ impl RenderHasher {
         self.opt_f32(settings.synthv_rap_intonation);
         self.opt_string(&settings.synthv_language_override);
         self.opt_string(&settings.synthv_phoneset_override);
+        self.opt_string(&settings.v4_phonemes);
+        self.put(&settings.v4_velocity);
+        self.put(&(settings.v4_style.len() as u64));
+        for (key, value) in &settings.v4_style {
+            self.put(key);
+            self.put(value);
+        }
+        self.put(&(settings.v4_vib_dep.len() as u64));
+        for (pos, elv) in &settings.v4_vib_dep {
+            self.put(pos);
+            self.put(elv);
+        }
+        self.put(&(settings.v4_vib_rate.len() as u64));
+        for (pos, elv) in &settings.v4_vib_rate {
+            self.put(pos);
+            self.put(elv);
+        }
     }
 
     fn vibrato(&mut self, vibrato: Vibrato) {
@@ -226,6 +243,16 @@ impl RenderHasher {
         self.put(&settings.synthv_seed);
         self.put(&settings.synthv_pitch_seed);
         self.opt_string(&settings.synthv_model_identity);
+        self.opt_string(&settings.synthv_speaker);
+        self.f32(settings.synthv_loudness);
+        self.f32(settings.synthv_tension);
+        self.f32(settings.synthv_breathiness);
+        self.f32(settings.synthv_gender);
+        self.f32(settings.synthv_tone_shift);
+        self.f32(settings.synthv_pitch_shift);
+        self.f32(settings.synthv_key_shift);
+        self.opt_string(&settings.v4_language);
+        self.opt_u32(settings.v4_resolution);
         self.opt_string(&settings.v6_language);
         self.opt_string(&settings.v6_speaker);
         self.opt_string(&settings.v7_language);
@@ -297,6 +324,17 @@ impl RenderHasher {
         for (tick, value) in &part.engine_settings.synthv_vibrato_envelope {
             self.put(tick);
             self.f32(*value);
+        }
+        self.put(&(part.engine_settings.v4_style.len() as u64));
+        for (key, value) in &part.engine_settings.v4_style {
+            self.put(key);
+            self.put(value);
+        }
+        self.put(&(part.engine_settings.v4_cc.len() as u64));
+        for (tick, id, value) in &part.engine_settings.v4_cc {
+            self.put(tick);
+            self.put(id);
+            self.put(value);
         }
     }
 

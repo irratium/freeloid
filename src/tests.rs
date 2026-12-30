@@ -634,6 +634,116 @@ fn vsqx_import_reads_namespaced_parts_notes_and_tempo() {
 }
 
 #[test]
+fn vsqx_import_preserves_v4_metadata() {
+    let project = parse_vsqx(
+        r#"<?xml version="1.0"?>
+<vsq4>
+  <masterTrack><resolution>960</resolution><preMeasure>1</preMeasure>
+    <tempo><t>0</t><v>12800</v></tempo>
+  </masterTrack>
+  <mixer><vsUnit><tNo>0</tNo><iGin>6</iGin></vsUnit></mixer>
+  <vsTrack><tNo>0</tNo><name>Lead</name>
+    <vsPart><t>1920</t>
+      <pStyle><v id="accent">40</v></pStyle>
+      <cc><t>120</t><v id="D">64</v></cc>
+      <note><t>480</t><dur>960</dur><n>60</n><v>90</v><y>mi</y><p>m i:</p>
+        <nStyle><v id="accent">70</v>
+          <seq id="vibDep"><cc><p>0</p><v>32</v></cc><cc><p>30000</p><v>64</v></cc></seq>
+        </nStyle>
+      </note>
+    </vsPart>
+    <vsPart><t>3840</t>
+      <note><t>0</t><dur>480</dur><n>62</n><v>64</v><y>i</y><p>-</p></note>
+      <note><t>480</t><dur>480</dur><n>64</n><v>64</v><y>a</y></note>
+    </vsPart>
+  </vsTrack>
+</vsq4>"#,
+    )
+    .unwrap();
+    let track = &project.tracks[0];
+    assert_eq!(track.engine_settings.v4_resolution, Some(960));
+    assert!((track.volume - (10.0_f64.powf(6.0 / 20.0) as f32)).abs() < 1e-6);
+    assert_eq!(track.voice_parts.len(), 2);
+    let first_part = &track.voice_parts[0];
+    assert!(
+        first_part
+            .engine_settings
+            .v4_style
+            .contains(&("accent".to_string(), "40".to_string()))
+    );
+    assert_eq!(
+        first_part.engine_settings.v4_cc,
+        vec![(120, "D".to_string(), 64)]
+    );
+    let first_note = &first_part.notes[0];
+    assert_eq!(
+        first_note.engine_settings.v4_phonemes.as_deref(),
+        Some("m i:")
+    );
+    assert_eq!(first_note.engine_settings.v4_velocity, Some(90));
+    assert!(
+        first_note
+            .engine_settings
+            .v4_style
+            .contains(&("accent".to_string(), "70".to_string()))
+    );
+    assert_eq!(
+        first_note.engine_settings.v4_vib_dep,
+        vec![(0, 32), (30000, 64)]
+    );
+    let second_part = &track.voice_parts[1];
+    assert_eq!(
+        second_part.notes[0].engine_settings.v4_phonemes.as_deref(),
+        Some("i:")
+    );
+    assert_eq!(
+        second_part.notes[1].engine_settings.v4_phonemes.as_deref(),
+        Some("")
+    );
+}
+
+#[test]
+fn vsqx_import_closes_micro_gaps_and_assigns_v4_singer() {
+    let project = parse_vsqx(
+        r#"<?xml version="1.0"?>
+<vsq4>
+  <masterTrack><resolution>480</resolution><preMeasure>0</preMeasure>
+    <tempo><t>0</t><v>12000</v></tempo>
+  </masterTrack>
+  <vVoiceTable>
+    <vVoice><pc>2</pc><id>BKCDC6ZZLHZHZKC2</id><name>Megpoid_V4_Sweet</name></vVoice>
+  </vVoiceTable>
+  <vsTrack><tNo>0</tNo><name>Lead</name>
+    <vsPart><t>0</t>
+      <singer><t>0</t><pc>2</pc></singer>
+      <note><t>0</t><dur>221</dur><n>60</n><v>64</v><y>a</y></note>
+      <note><t>240</t><dur>221</dur><n>60</n><v>64</v><y>i</y></note>
+      <note><t>480</t><dur>152</dur><n>60</n><v>64</v><y>u</y></note>
+      <note><t>640</t><dur>221</dur><n>60</n><v>64</v><y>e</y></note>
+      <note><t>900</t><dur>100</dur><n>60</n><v>64</v><y>o</y></note>
+    </vsPart>
+  </vsTrack>
+</vsq4>"#,
+    )
+    .unwrap();
+    let track = &project.tracks[0];
+    assert_eq!(track.engine_id, crate::model::V4_ENGINE_ID);
+    assert!(track.engine_selected);
+    assert_eq!(track.phonemizer, "v4-lyrics");
+    assert_eq!(track.singer_name.as_deref(), Some("Megpoid_V4_Sweet"));
+    assert_eq!(track.singer_id.as_deref(), Some("BKCDC6ZZLHZHZKC2"));
+    let notes = &track.voice_parts[0].notes;
+    let spans: Vec<(i32, i32)> = notes
+        .iter()
+        .map(|note| (note.position, note.duration))
+        .collect();
+    assert_eq!(
+        spans,
+        vec![(0, 240), (240, 240), (480, 160), (640, 221), (900, 100)]
+    );
+}
+
+#[test]
 fn tempo_meter_and_dynamics_survive_export() {
     let p=parse_ustx(r#"
 tempos: [{position: 0, bpm: 120}, {position: 480, bpm: 60}]
@@ -2522,7 +2632,10 @@ fn singer_picker_window_height_is_fixed() {
             output.textures_delta.clear();
             rect = ctx.memory(|m| m.area_rect(egui::Id::unique("select_singer_modal")));
         }
-        heights.push(rect.expect("singer picker window should be visible").height());
+        heights.push(
+            rect.expect("singer picker window should be visible")
+                .height(),
+        );
     }
     for height in &heights {
         assert!(
@@ -2531,3 +2644,92 @@ fn singer_picker_window_height_is_fixed() {
         );
     }
 }
+
+#[test]
+fn v4_bank_icon_and_portrait_are_cropped() {
+    use crate::app_assets::{save_cropped_bank_icon, save_cropped_bank_portrait};
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/work")
+        .join(format!("v4-art-{}", new_id()));
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("wizard_image.png");
+    let image = image::RgbaImage::from_pixel(164, 314, image::Rgba([200, 100, 50, 255]));
+    image
+        .save_with_format(&source, image::ImageFormat::Png)
+        .unwrap();
+    save_cropped_bank_portrait(&root, Some(&source)).unwrap();
+    save_cropped_bank_icon(&root, Some(&source)).unwrap();
+    let portrait = image::open(root.join("freeloid-portrait.png")).unwrap();
+    assert_eq!((portrait.width(), portrait.height()), (164, 314));
+    let icon = image::open(root.join("freeloid-icon.png")).unwrap();
+    assert_eq!((icon.width(), icon.height()), (256, 256));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn eta_is_formatted_in_minutes_and_seconds() {
+    assert_eq!(format_eta(Duration::ZERO), "0:00");
+    assert_eq!(format_eta(Duration::from_millis(400)), "0:01");
+    assert_eq!(format_eta(Duration::from_secs(59)), "0:59");
+    assert_eq!(format_eta(Duration::from_secs(60)), "1:00");
+    assert_eq!(format_eta(Duration::from_millis(61_200)), "1:02");
+    assert_eq!(format_eta(Duration::from_secs(3_600)), "60:00");
+}
+
+#[test]
+fn progress_eta_tracks_rate_and_handles_restarts() {
+    let start = Instant::now();
+    let mut eta = ProgressEta::default();
+    assert_eq!(eta.update(0.25, start), None);
+    assert_eq!(
+        eta.update(0.5, start + Duration::from_secs(1)),
+        Some(Duration::from_secs(2))
+    );
+    assert_eq!(eta.update(1.0, start + Duration::from_secs(2)), Some(Duration::ZERO));
+    assert_eq!(eta.update(0.1, start + Duration::from_secs(3)), None);
+}
+
+#[test]
+fn install_progress_window_keeps_fixed_size_for_different_labels() {
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(1200., 900.));
+    let mut time = 0.0;
+    let mut render = |label: &str, progress: f32| -> egui::Rect {
+        let mut rect = None;
+        for _ in 0..2 {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                rect = crate::app_ui::show_install_progress_window(
+                    ui.ctx(),
+                    "test_install_progress",
+                    "Installing".into(),
+                    label.to_owned(),
+                    progress,
+                );
+            });
+            output.textures_delta.clear();
+        }
+        rect.expect("progress window rect")
+    };
+    let short = render("Unpacked 1% · ~2:00 left", 0.01);
+    let long = render(
+        "Unpacked 100% · very long label repeated repeated repeated repeated repeated repeated repeated repeated repeated repeated",
+        0.99,
+    );
+    assert!(
+        (short.width() - long.width()).abs() < 0.5
+            && (short.height() - long.height()).abs() < 0.5,
+        "progress window resized with label: short={short:?} long={long:?}"
+    );
+    let expected = crate::app_ui::INSTALL_PROGRESS_WINDOW_SIZE;
+    assert!(
+        (short.width() - expected.x).abs() < 1.0 && (short.height() - expected.y).abs() < 1.0,
+        "progress window should keep its fixed size: rect={short:?} expected={expected:?}"
+    );
+}
+
